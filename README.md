@@ -1,0 +1,99 @@
+# Sassy 🐶: a desktop pet that is also Claude Code
+
+Sassy is a 3D toon Saint Bernard who lives on your desktop and reacts to what Claude Code is doing: working, needs your approval, done or failed. Click her (or press **Ctrl+Alt+Space**, **⌃⌥Space** on a Mac) to open a chat that runs a **real Claude Code session**, with the same skills, MCP servers, CLAUDE.md, memory and slash commands as your terminal.
+
+Two hosts share the same pages (`web/`) and hook (`hooks/`):
+
+| Host | Platforms | Build |
+|---|---|---|
+| **Electron** (`electron/`) | Windows, macOS, Linux | `npm install` then `npm start` |
+| Native Swift (`src/`, `build.sh`) | macOS only | `./build.sh` (Command Line Tools, no Xcode) |
+
+## Quick start (Windows or macOS)
+
+Requirements: [Claude Code](https://docs.claude.com/en/docs/claude-code) signed in (`claude` on PATH or in `~/.local/bin`), and Node.js 20 or newer. Python 3 is only needed for terminal-session tracking (optional).
+
+```bash
+git clone https://github.com/kishorerabhinav/sassy-desktop-pet.git Sassy
+cd Sassy
+npm install        # also downloads the Electron runtime
+npm start          # Sassy appears at the bottom-right of your screen
+```
+
+Make an installer for other people:
+
+```bash
+npm run dist:win   # dist/Sassy Setup 1.0.0.exe   (per-user, no admin needed)
+npm run dist:mac   # dist/Sassy-1.0.0.dmg         (run on a Mac)
+```
+
+## Using Sassy
+
+- **Click** the pet: open or hide the chat. **Drag** her anywhere; she remembers the spot.
+- **Right-click** the pet: new chat, continue the last chat in this folder, choose a folder, size, sounds, notifications, **Start with Windows** / **Open at Login**, and **Track Terminal Sessions…**.
+- **Chat window**: the `Chat | Terminal` switch is in the header. The composer holds the folder, the permission mode (Ask first, Accept edits, Plan, Auto, Bypass) and the model. Type `/` for commands and skills. Paste or drop images. Esc stops Claude.
+- **Approvals**: tool permission requests, AskUserQuestion and plan reviews appear as cards in the chat.
+- **Continue in Terminal** (⋯ menu) opens the same conversation in Windows Terminal (or cmd) / Terminal.app. Send another message in Sassy and she picks it back up.
+
+### Moods
+
+| State | Pose |
+|---|---|
+| idle | asleep, chin on paws, Zzz (hover: she wakes and dreams "हाँ जी! मैं हूँ सैसी!") |
+| working | thinking, reading (laptop), sniffing, typing; tired with yawns after 60 s |
+| waiting | paw waving, red clock: Claude needs you |
+| done | jump, hearts, green tick, happy "arf arf yip" |
+| error | ears flat, tear, sad whimper |
+| stopped | hop back, "!" |
+
+Sounds are synthesized at launch (no samples). To use your own, drop `done`, `fail` or `long` `.wav/.mp3/.m4a/.ogg` files in `~/.claude-pet/`.
+
+## Terminal session tracking (optional)
+
+With hooks installed, Sassy mirrors every Claude Code session you run in a terminal, VS Code or the Claude app: a live feed, the final reply, permission prompts you can answer from Sassy, and **Reply from Sassy** (the terminal waits for your reply in Sassy).
+
+The hooks change your global `~/.claude/settings.json`, so look at the diff first:
+
+```bash
+npm run hooks:dry          # show the change, touch nothing
+npm run hooks:install      # back up settings.json, then add Sassy's hooks (existing hooks are kept)
+npm run hooks:uninstall    # remove them again
+```
+
+or right-click the pet, then **Track Terminal Sessions…** (it shows the same diff and asks first). Restart open Claude sessions afterwards.
+
+## Notification dream
+
+Sassy also collects what wants your attention in a dream circle (the purple badge by her side): Claude sessions waiting or finished, Tableau extract refresh trackers (`~/.config/tableau-empty-extract/status_*.json`), and recent **Windows toasts** (read-only from the local notification database). The native Mac build reads macOS Notification Center instead (needs Full Disk Access).
+
+## Files and data
+
+| Path | What |
+|---|---|
+| `electron/main.js` | Electron host: windows, `claude` stream-json session, approvals, status, hub, sounds, hotkey |
+| `electron/preload.js` | Provides `window.webkit.messageHandlers.bridge` so the pages run unchanged in both hosts |
+| `electron/hub.js`, `electron/woof.js` | Notification hub; puppy-sound synthesizer |
+| `electron/snap.js` | Renders a page offscreen to PNG (mood previews) |
+| `web/pet.html`, `web/chat.html` | The pet (three.js, vendored) and the chat UI |
+| `hooks/sassy-hook.py`, `hooks/install-hooks.py` | Terminal-session hook and its installer (Windows + macOS) |
+| `~/.claude-pet/` | Session status files, answers, replies, sounds, attachments |
+| `%APPDATA%\Sassy\settings.json` (Windows), `~/Library/Application Support/Sassy` (Mac) | Folder, mode, model, size, pet position |
+
+## Testing
+
+```bash
+# End to end: a real Claude session writes a file; the approval card is auto-allowed; a report is written
+npx electron . --selftest <empty dir> "Use the Write tool to create hello.txt containing woof" <report.txt>
+
+# Look at a mood without running the app
+npx electron electron/snap.js "web/pet.html?state=waiting&text=Woof!" waiting.png 190 260
+```
+
+## Troubleshooting
+
+- **"Couldn't find the claude CLI"**: install Claude Code and check `claude --version` works in a new terminal.
+- **Hotkey does nothing**: another app owns Ctrl+Alt+Space; Sassy logs a warning at start.
+- **No toasts from Sassy on Windows**: allow notifications for Sassy (or Electron in dev) in Settings, System, Notifications.
+- **Screenshot button (Windows)**: it opens the Snipping overlay. Pick a region and Sassy attaches what lands on the clipboard.
+
+Three.js r128 is vendored under its MIT license.

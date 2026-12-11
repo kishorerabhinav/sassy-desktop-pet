@@ -1,0 +1,8 @@
+node_modules/
+dist/
+build/
+signing/
+*.log
+web/img/
+__pycache__/
+*.pyc

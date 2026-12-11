@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<!-- Sassy, 3D edition: a procedurally built, toon-shaded Saint Bernard (three.js r128, vendored in web/vendor, no CDN)
+     with dev specs. Same window.pet API as the photo/cartoon editions (backups/pet-photo_*.html, pet-cartoon_*.html):
+     pet.set(state, text, variant), pet.hover(on), pet.scale(s), pet.yawn(), plus pet.mini(on). -->
+<style>
+html,body{margin:0;background:transparent;overflow:hidden;-webkit-user-select:none;user-select:none;cursor:default}
+/* 260 tall: top 40px is a band for the hover dream cloud, the 3D canvas (190x220) sits below it */
+#root{position:absolute;left:0;top:0;width:190px;height:260px;transform-origin:0 0}
+#c{position:absolute;left:0;top:40px;width:190px;height:220px}
+#bubble{position:absolute;left:50%;top:48px;transform:translateX(-50%) translateY(4px);max-width:176px;box-sizing:border-box;
+  background:#fff;color:#2a2420;font:600 11px/1.3 -apple-system,system-ui,"Segoe UI",sans-serif;padding:6px 10px;border-radius:12px;
+  box-shadow:0 2px 10px rgba(60,30,10,.22);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0;
+  transition:opacity .25s,transform .25s,top .35s ease;z-index:3}
+#bubble.show{opacity:1;transform:translateX(-50%) translateY(0)}
+#bubble.waiting{background:#FFF1EF;color:#B3261E}
+#bubble.done{background:#EEF8F0;color:#1E7A3A}
+#bubble.error{background:#EEF3FA;color:#2F5E8E}
+#tailtip{position:absolute;left:50%;top:79px;margin-left:-6px;width:0;height:0;border:6px solid transparent;border-top-color:#fff;border-bottom:0;opacity:0;transition:opacity .25s;z-index:3}
+#tailtip.show{opacity:1}
+#tailtip.waiting{border-top-color:#FFF1EF}#tailtip.done{border-top-color:#EEF8F0}#tailtip.error{border-top-color:#EEF3FA}
+body.mini #bubble,body.mini #tailtip{display:none}
+/* hover: dreamy thought cloud */
+#dream{position:absolute;left:50%;top:46px;z-index:4;pointer-events:none;opacity:0;transform:translateX(-50%) translateY(6px) scale(.85);filter:blur(3px);
+  transition:opacity .45s ease,transform .55s cubic-bezier(.2,1.4,.4,1),filter .45s ease}
+#dream .cloud{position:relative;padding:7px 14px 8px;border-radius:22px;white-space:nowrap;
+  font:500 14px/1.3 "ITF Devanagari","Devanagari MT","Kohinoor Devanagari","Nirmala UI","Noto Sans Devanagari",system-ui,sans-serif;letter-spacing:.2px;color:#4B3A8C;
+  background:radial-gradient(120% 140% at 30% 20%,#FFFFFF 0%,#F3EEFF 55%,#E4DBFF 100%);
+  box-shadow:0 3px 14px rgba(110,80,200,.28),inset 0 -2px 6px rgba(150,120,230,.18)}
+#dream .cloud:before,#dream .cloud:after{content:"";position:absolute;border-radius:50%;background:#F7F3FF;z-index:-1;box-shadow:0 2px 8px rgba(110,80,200,.18)}
+#dream .cloud:before{width:30px;height:30px;left:10px;top:-10px}
+#dream .cloud:after{width:38px;height:38px;right:12px;top:-14px}
+#dream .puff{position:absolute;border-radius:50%;background:#F3EEFF;box-shadow:0 2px 6px rgba(110,80,200,.25)}
+#dream .p1{width:10px;height:10px;left:46%;top:38px}#dream .p2{width:6px;height:6px;left:40%;top:51px}
+#dream .spark{position:absolute;color:#B79CFF;font-size:10px;animation:twinkle 1.6s ease-in-out infinite}
+#dream .s1{left:-6px;top:2px}#dream .s2{right:-6px;top:16px;animation-delay:.8s}
+/* on hover the status shelf slides up to the top and stays readable; the cloud takes its old spot */
+body.hover:not(.mini) #bubble{top:6px}
+body.hover:not(.mini) #tailtip{opacity:0}
+@keyframes twinkle{0%,100%{opacity:.2;transform:scale(.7)}50%{opacity:1;transform:scale(1.15)}}
+@keyframes drift{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+body.hover:not(.mini) #dream{opacity:1;transform:translateX(-50%) translateY(0) scale(1);filter:blur(0)}
+body.hover:not(.mini) #dream .cloud{animation:drift 2.6s ease-in-out infinite}
+
+.badge{position:absolute;right:12px;top:92px;width:24px;height:24px;border-radius:50%;border:2.5px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.25);
+  opacity:0;transition:opacity .3s;display:flex;align-items:center;justify-content:center;color:#fff;font:800 15px/1 -apple-system,system-ui,"Segoe UI";z-index:2}
+.badge svg{width:14px;height:14px}
+#b-clock{background:#E53935}#b-tick{background:#2E9E4F}#b-bang{background:#F2A33A}
+body.waiting #b-clock,body.done #b-tick,body.stopped #b-bang{opacity:1}
+body.waiting #b-clock{animation:pulse 1s ease-in-out infinite}
+@keyframes pulse{50%{transform:scale(1.15)}}
+
+/* floating effects, positioned over the head every frame */
+#fx{position:absolute;left:0;top:0;width:0;height:0;z-index:2;pointer-events:none}
+.z{position:absolute;font:800 13px/1 -apple-system,system-ui,"Segoe UI";color:#6B7FA8;opacity:0}
+body.idle:not(.hover) .z,body.v-tired .z{animation:zz 3s ease-out infinite}
+.z:nth-child(2){animation-delay:1s!important;font-size:11px}.z:nth-child(3){animation-delay:2s!important;font-size:9px}
+@keyframes zz{0%{opacity:0;transform:translate(0,0)}20%{opacity:1}100%{opacity:0;transform:translate(22px,-34px)}}
+#dots{position:absolute;left:14px;top:-30px;display:flex;gap:4px;opacity:0;transition:opacity .3s}
+#dots i{width:7px;height:7px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);animation:dot 1.2s ease-in-out infinite}
+#dots i:nth-child(2){animation-delay:.2s}#dots i:nth-child(3){animation-delay:.4s}
+@keyframes dot{50%{transform:translateY(-5px)}}
+body.v-thinking #dots{opacity:1}
+.heart{position:absolute;color:#E8435A;font:16px/1 -apple-system,system-ui,"Segoe UI";opacity:0}
+body.done .heart{animation:heart 1.6s ease-out infinite}
+.heart:nth-of-type(2){animation-delay:.5s!important;margin-left:-26px}.heart:nth-of-type(3){animation-delay:1s!important;margin-left:24px}
+@keyframes heart{0%{opacity:0;transform:translateY(0) scale(.5)}25%{opacity:1;transform:translateY(-10px) scale(1.1)}100%{opacity:0;transform:translateY(-44px) scale(.9)}}
+
+/* ---------- dream hub: Sassy manages every notification ---------- */
+#petbox{position:absolute;left:0;top:0;width:190px;height:260px}
+/* collapsed: soft dream aura around her + unread count */
+#aura{position:absolute;left:3px;top:62px;width:184px;height:184px;border-radius:50%;pointer-events:none;opacity:0;transform:scale(.8);
+  background:radial-gradient(circle,rgba(206,190,255,0) 52%,rgba(190,170,255,.28) 66%,rgba(170,145,255,.42) 71%,rgba(206,190,255,0) 74%);
+  transition:opacity .5s,transform .6s cubic-bezier(.2,1.4,.4,1)}
+#aura i{position:absolute;width:6px;height:6px;border-radius:50%;background:#fff;box-shadow:0 0 6px #B79CFF}
+#aura .o{position:absolute;inset:0;animation:orbit 9s linear infinite}
+#aura .o:nth-child(2){animation-duration:13s;animation-direction:reverse}
+#aura .o i{left:50%;top:6px}
+@keyframes orbit{to{transform:rotate(360deg)}}
+@keyframes auraBreath{0%,100%{transform:scale(1)}50%{transform:scale(1.04)}}
+body.has-items:not(.hub) #aura{opacity:1;transform:scale(1);animation:auraBreath 3.2s ease-in-out infinite}
+#count{position:absolute;left:10px;top:88px;min-width:26px;height:26px;padding:0 7px;box-sizing:border-box;border-radius:13px;z-index:5;
+  background:linear-gradient(160deg,#9B7BFF,#6C4BEA);color:#fff;font:800 13px/26px -apple-system,system-ui,"Segoe UI";text-align:center;cursor:pointer;
+  box-shadow:0 2px 8px rgba(90,60,200,.45),0 0 0 2.5px #fff;opacity:0;transform:scale(.4);transition:opacity .3s,transform .4s cubic-bezier(.2,1.6,.4,1)}
+body.has-items:not(.hub) #count{opacity:1;transform:scale(1)}
+#count.bump{animation:bump .5s}
+@keyframes bump{40%{transform:scale(1.35)}}
+body.mini #count{transform:scale(1.6);transform-origin:0 0}
+/* open: the big dream circle holding every card */
+#hub{position:absolute;left:0;top:0;width:380px;height:430px;display:none}
+body.hub #hub{display:block}
+#hubcircle{position:absolute;left:4px;top:58px;width:372px;height:372px;border-radius:50%;
+  background:radial-gradient(circle at 50% 38%,rgba(255,255,255,.97) 0%,rgba(246,241,255,.96) 50%,rgba(228,218,255,.93) 78%,rgba(214,200,255,.55) 92%,rgba(214,200,255,0) 100%);
+  box-shadow:0 10px 40px rgba(110,80,200,.25);animation:hubIn .5s cubic-bezier(.2,1.3,.4,1)}
+@keyframes hubIn{from{transform:scale(.3);opacity:0}to{transform:scale(1);opacity:1}}
+#hubcircle:before,#hubcircle:after{content:"";position:absolute;border-radius:50%;background:rgba(246,241,255,.9);box-shadow:0 2px 10px rgba(110,80,200,.15)}
+#hubcircle:before{width:54px;height:54px;left:58px;top:12px}#hubcircle:after{width:40px;height:40px;right:62px;top:22px}
+#hubhead{position:absolute;left:95px;top:70px;width:190px;display:flex;align-items:center;justify-content:space-between;
+  font:800 12px/1 -apple-system,system-ui,"Segoe UI";color:#4B3A8C;z-index:2}
+#hubhead button{border:0;background:#EDE6FF;color:#5B44C9;font:700 10px/1 -apple-system,system-ui,"Segoe UI";padding:5px 8px;border-radius:9px;cursor:pointer}
+#hublist{position:absolute;left:75px;top:96px;width:230px;height:186px;overflow-y:auto;z-index:2;padding:2px 2px 6px;box-sizing:border-box;
+  -webkit-mask-image:linear-gradient(#000 85%,transparent)}
+#hublist::-webkit-scrollbar{width:0}
+.card{position:relative;background:#fff;border-radius:12px;padding:8px 22px 8px 9px;margin-bottom:6px;box-shadow:0 1px 6px rgba(80,60,160,.16);
+  font:500 10.5px/1.3 -apple-system,system-ui,"Segoe UI";color:#3a3150;cursor:pointer;animation:cardIn .35s ease both}
+@keyframes cardIn{from{opacity:0;transform:translateY(6px)}}
+.card:hover{box-shadow:0 2px 10px rgba(80,60,160,.28)}
+.card .x{position:absolute;right:5px;top:5px;width:16px;height:16px;border-radius:50%;border:0;background:#F1EDFA;color:#7A6AA8;font:700 10px/16px system-ui;padding:0;cursor:pointer}
+.card .top{display:flex;align-items:center;gap:5px;font:700 9.5px/1 -apple-system,system-ui,"Segoe UI";color:#7A6AA8;margin-bottom:3px}
+.card .top img{width:14px;height:14px;border-radius:3px}
+.card .top .ago{margin-left:auto;font-weight:500}
+.card .t{font-weight:700;color:#2B2340;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:#5a5070}
+.chip{display:inline-block;padding:2px 5px;border-radius:6px;font:800 8.5px/1 -apple-system,system-ui,"Segoe UI";color:#fff}
+.chip.waiting{background:#E53935}.chip.done,.chip.success{background:#2E9E4F}.chip.error,.chip.failed{background:#2F5E8E}.chip.running{background:#6C4BEA}
+.steps{display:flex;gap:3px;margin:5px 0 3px}
+.steps span{flex:1;height:4px;border-radius:2px;background:#E6E0F5}
+.steps span.on{background:#6C4BEA}.steps span.cur{background:linear-gradient(90deg,#6C4BEA,#B79CFF);animation:stepPulse 1.2s ease-in-out infinite}
+.card.failed .steps span.on{background:#2F5E8E}
+@keyframes stepPulse{50%{opacity:.45}}
+.meta{display:flex;justify-content:space-between;color:#7A6AA8;font-size:9.5px}
+.empty{text-align:center;color:#8A7CB8;font:600 11px/1.4 -apple-system,system-ui,"Segoe UI";padding-top:40px}
+.fda{background:#FFF8E8}.fda button{margin-top:5px;border:0;background:#F2A33A;color:#fff;font:700 10px/1 system-ui;padding:5px 8px;border-radius:8px;cursor:pointer}
+body.hub #bubble,body.hub #tailtip,body.hub #dream{display:none}
+</style></head>
+<body class="idle">
+<div id="root">
+<div id="hub"><div id="hubcircle"></div><div id="hubhead"><span id="hubtitle">✦ Sassy’s dream</span><button id="clearall">Clear all</button></div><div id="hublist"></div></div>
+<div id="petbox">
+  <div id="aura"><div class="o"><i></i></div><div class="o"><i></i></div></div>
+  <div id="count"></div>
+  <canvas id="c" aria-label="Sassy the Saint Bernard"></canvas>
+  <div id="fx">
+    <span class="z">z</span><span class="z">z</span><span class="z">z</span>
+    <div id="dots"><i></i><i></i><i></i></div>
+    <span class="heart">♥</span><span class="heart">♥</span><span class="heart">♥</span>
+  </div>
+  <div id="bubble"></div><div id="tailtip"></div>
+  <div id="dream"><div class="cloud" lang="hi">हाँ जी! मैं हूँ सैसी!</div><i class="puff p1"></i><i class="puff p2"></i><span class="spark s1">✦</span><span class="spark s2">✦</span></div>
+  <div class="badge" id="b-clock"><svg viewBox="0 0 14 14"><path d="M7 2.5V7l3 2" stroke="#fff" stroke-width="2" stroke-linecap="round" fill="none"/></svg></div>
+  <div class="badge" id="b-tick"><svg viewBox="0 0 14 14"><path d="M3 7.3l2.6 2.6L11 4" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></div>
+  <div class="badge" id="b-bang">!</div>
+</div>
+</div>
+<script src="vendor/three.min.js"></script>
+<script>
+const W = 190, H = 220;
+const DEFAULTS = {waiting: 'Woof! I need you', done: 'All done!', error: 'Oh no… something failed', stopped: 'Stopped!'};
+let cur = {state: 'idle', variant: '', hover: false, yawning: false, mini: false, scale: 1, since: 0};
+
+// ---------- renderer / scene ----------
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({canvas, alpha: true, antialias: true, preserveDrawingBuffer: true});
+renderer.setClearColor(0x000000, 0);
+renderer.setPixelRatio(window.devicePixelRatio || 2);
+renderer.setSize(W, H, false);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(22, W / H, 0.1, 50);
+camera.position.set(0, 2.6, 9.2);
+camera.lookAt(0, 1.5, 0.3);
+scene.add(new THREE.HemisphereLight(0xfff6ec, 0x8a6a55, 0.62));
+const sun = new THREE.DirectionalLight(0xffffff, 0.72); sun.position.set(-3, 6, 5); scene.add(sun);
+const screenGlow = new THREE.PointLight(0x7fb4ff, 0, 2.2); scene.add(screenGlow);
+
+// toon ramp (3 bands)
+const ramp = new THREE.DataTexture(new Uint8Array([120,120,120,255, 200,200,200,255, 255,255,255,255]), 3, 1, THREE.RGBAFormat);
+ramp.minFilter = ramp.magFilter = THREE.NearestFilter; ramp.needsUpdate = true;
+const mat = c => new THREE.MeshToonMaterial({color: c, gradientMap: ramp});
+const M = {
+  white: mat(0xF8F2E9), brown: mat(0xA4501F), tan: mat(0xD9934F), mask: mat(0x4B2A17), nose: mat(0x1E1511),
+  pink: mat(0xE9798A), mouth: mat(0x5A1F22), eyeW: new THREE.MeshBasicMaterial({color: 0xffffff}),
+  iris: new THREE.MeshBasicMaterial({color: 0x2B1A10}), shine: new THREE.MeshBasicMaterial({color: 0xffffff}),
+  frame: mat(0x1F2228), lens: new THREE.MeshBasicMaterial({color: 0xBFE3FF, transparent: true, opacity: 0.22, depthWrite: false}),
+  glint: new THREE.MeshBasicMaterial({color: 0xffffff, transparent: true, opacity: 0, depthWrite: false}),
+  tear: new THREE.MeshBasicMaterial({color: 0x7EC8F5, transparent: true, opacity: 0.9}),
+  line: new THREE.MeshBasicMaterial({color: 0x3A2417, side: THREE.BackSide}),
+  grey: mat(0xC9CED6), dark: mat(0x3B4048),
+  collar: mat(0xD7263D), gold: mat(0xF2B33D), wood: mat(0x8A5A2B), band: mat(0x4A3020)
+};
+const SPH = new THREE.SphereGeometry(1, 28, 20);
+// ellipsoid helper: parent, material, scale, position, outline?
+function blob(parent, m, s, p, outline = true, rot) {
+  const g = new THREE.Group(); g.position.set(...p); if (rot) g.rotation.set(...rot);
+  const mesh = new THREE.Mesh(SPH, m); mesh.scale.set(...s); g.add(mesh);
+  if (outline) { const o = new THREE.Mesh(SPH, M.line); o.scale.set(s[0] + 0.025, s[1] + 0.025, s[2] + 0.025); g.add(o); }
+  parent.add(g); return g;
+}
+const grp = (parent, p = [0, 0, 0]) => { const g = new THREE.Group(); g.position.set(...p); parent.add(g); return g; };
+
+// ---------- build Sassy ----------
+const root = grp(scene);                 // whole dog: bounce / spin / hop
+const torso = grp(root, [0, 0.6, -0.45]); // pivot at the hips so she can sit
+blob(torso, M.white, [0.62, 0.58, 0.95], [0, 0, 0.5]);
+// brown saddle on the back
+{ const cap = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 14, 0, Math.PI * 2, 0, 1.05), M.brown);
+  cap.scale.set(0.635, 0.6, 0.965); cap.position.set(0, 0.02, 0.42); torso.add(cap); }
+blob(torso, M.white, [0.42, 0.42, 0.3], [0, 0.18, 1.12], false); // fluffy chest
+
+// legs: pivot groups, leg hangs along -y
+function leg(p, upper) {
+  const piv = grp(torso, p);
+  if (upper) blob(piv, M.brown, [0.24, 0.34, 0.34], [0, -0.05, 0]);
+  blob(piv, M.white, [0.15, 0.38, 0.15], [0, -0.36, 0]);
+  blob(piv, M.white, [0.17, 0.11, 0.22], [0, -0.72, 0.06]);
+  return piv;
+}
+const legFL = leg([0.3, -0.12, 1.02]), legFR = leg([-0.3, -0.12, 1.02]);
+const legBL = leg([0.34, -0.05, 0.12], true), legBR = leg([-0.34, -0.05, 0.12], true);
+
+// tail: 5 chained segments, last one white
+const tail = grp(torso, [0, 0.22, -0.38]);
+const tailSegs = []; { let p = tail;
+  for (let i = 0; i < 5; i++) { const s = grp(p, i ? [0, 0, -0.17] : [0, 0, 0]);
+    blob(s, i === 4 ? M.white : M.brown, [0.1 - i * 0.008, 0.1 - i * 0.008, 0.13], [0, 0, -0.08]); tailSegs.push(s); p = s; } }
+
+// neck + head
+const neck = grp(torso, [0, 0.38, 1.2]);
+blob(neck, M.brown, [0.34, 0.36, 0.32], [0, 0.05, 0.02]);
+// red collar + the classic little barrel hanging under her chin
+{ const c = new THREE.Mesh(new THREE.TorusGeometry(0.355, 0.06, 10, 40), M.collar);
+  c.rotation.x = Math.PI / 2 - 0.35; c.position.set(0, -0.08, 0.05); neck.add(c);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.012, 8, 16), M.gold); ring.position.set(0, -0.2, 0.33); neck.add(ring);
+  const barrel = grp(neck, [0, -0.3, 0.36]);
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.2, 18), M.wood); body.rotation.z = Math.PI / 2; barrel.add(body);
+  const bulge = new THREE.Mesh(SPH, M.wood); bulge.scale.set(0.09, 0.098, 0.098); barrel.add(bulge);
+  for (const x of [-0.075, 0.075]) { const b = new THREE.Mesh(new THREE.TorusGeometry(0.087, 0.012, 6, 20), M.band); b.rotation.y = Math.PI / 2; b.position.x = x; barrel.add(b); }
+  const o = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.215, 18), M.line); o.rotation.z = Math.PI / 2; barrel.add(o);
+  window._barrel = barrel; }
+const head = grp(neck, [0, 0.42, 0.18]);
+blob(head, M.brown, [0.58, 0.52, 0.52], [0, 0, 0]);
+blob(head, M.white, [0.11, 0.3, 0.1], [0, 0.22, 0.44], false, [-0.5, 0, 0]);           // white blaze
+blob(head, M.mask, [0.19, 0.16, 0.08], [0.22, 0.07, 0.42], false, [0, 0.35, 0]);        // dark mask round the eyes
+blob(head, M.mask, [0.19, 0.16, 0.08], [-0.22, 0.07, 0.42], false, [0, -0.35, 0]);
+const muzzle = blob(head, M.white, [0.34, 0.24, 0.3], [0, -0.17, 0.4]);
+blob(head, M.white, [0.2, 0.2, 0.22], [0.15, -0.24, 0.42]);                             // jowls
+blob(head, M.white, [0.2, 0.2, 0.22], [-0.15, -0.24, 0.42]);
+const nose = blob(head, M.nose, [0.11, 0.08, 0.08], [0, -0.06, 0.69], false);
+const jaw = grp(head, [0, -0.3, 0.28]);
+blob(jaw, M.mouth, [0.2, 0.08, 0.2], [0, 0.03, 0.14], false);
+const tongue = blob(jaw, M.pink, [0.11, 0.035, 0.16], [0, 0.04, 0.24], false);
+blob(jaw, M.white, [0.24, 0.09, 0.22], [0, -0.03, 0.12]);
+// eyebrows (Saint Bernard tan dots)
+const browL = blob(head, M.tan, [0.07, 0.03, 0.03], [0.2, 0.33, 0.47], false);
+const browR = blob(head, M.tan, [0.07, 0.03, 0.03], [-0.2, 0.33, 0.47], false);
+// eyes: eyeball rotates to look; lid = top hemisphere that rotates down to close
+function eye(x) {
+  const g = grp(head, [x, 0.1, 0.43]);
+  const ball = grp(g); blob(ball, M.eyeW, [0.1, 0.1, 0.1], [0, 0, 0], false);
+  const iris = blob(ball, M.iris, [0.064, 0.064, 0.04], [0, 0, 0.075], false);
+  blob(ball, M.shine, [0.02, 0.02, 0.01], [0.025, 0.03, 0.11], false);
+  const lid = new THREE.Mesh(new THREE.SphereGeometry(0.13, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), M.mask);
+  g.add(lid); return {g, ball, iris, lid};
+}
+const eyeL = eye(0.2), eyeR = eye(-0.2);
+// the specs
+const specs = grp(head, [0, 0.1, 0.56]);
+function lens(x) {
+  const r = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.022, 10, 36), M.frame); r.position.x = x; specs.add(r);
+  const l = new THREE.Mesh(new THREE.CircleGeometry(0.15, 32), M.lens); l.position.set(x, 0, -0.005); specs.add(l);
+  const gl = new THREE.Mesh(new THREE.PlaneGeometry(0.035, 0.24), M.glint); gl.position.set(x, 0, 0.004); gl.rotation.z = -0.7; specs.add(gl);
+  return gl;
+}
+const glintL = lens(0.2), glintR = lens(-0.2);
+{ const b = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.018, 8, 16, Math.PI), M.frame); b.position.y = 0.01; specs.add(b);
+  for (const s of [1, -1]) { const a = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.5, 8), M.frame);
+    a.rotation.x = Math.PI / 2; a.rotation.y = 0; a.position.set(s * 0.36, 0.02, -0.23); a.rotation.z = 0; specs.add(a); } }
+// ears
+function ear(s) {
+  const piv = grp(head, [s * 0.47, 0.2, -0.04]);
+  blob(piv, M.brown, [0.11, 0.3, 0.21], [s * 0.03, -0.24, 0], true, [0, 0, s * 0.05]);
+  return piv;
+}
+const earL = ear(1), earR = ear(-1);
+const tear = new THREE.Mesh(SPH, M.tear); tear.scale.set(0.035, 0.05, 0.035); head.add(tear); tear.visible = false;
+
+// laptop (in front of her paws, screen faces her)
+const laptop = grp(root, [0.12, 0, 1.22]);
+blob(laptop, M.grey, [0.001, 0.001, 0.001], [0, 0, 0], false); // placeholder keeps group non-empty
+{ const base = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.05, 0.6), M.grey); base.position.y = 0.025; laptop.add(base);
+  const keys = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.012, 0.3), M.dark); keys.position.set(0, 0.055, -0.05); laptop.add(keys);
+  const lid = grp(laptop, [0, 0.05, 0.3]); lid.rotation.x = 0.5;
+  const back = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.6, 0.04), M.grey); back.position.y = 0.3; lid.add(back);
+  // sticker on the back of the screen: </>
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128; const x = cv.getContext('2d');
+  x.fillStyle = '#F2A33A'; x.beginPath(); x.arc(64, 64, 60, 0, 7); x.fill();
+  x.fillStyle = '#fff'; x.font = 'bold 54px Menlo, monospace'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('</>', 64, 68);
+  const st = new THREE.Mesh(new THREE.CircleGeometry(0.13, 32), new THREE.MeshBasicMaterial({map: new THREE.CanvasTexture(cv), transparent: true}));
+  st.position.set(0, 0.3, 0.022); lid.add(st); }
+laptop.scale.setScalar(0.001);
+
+// floor shadow
+const shTex = (() => { const cv = document.createElement('canvas'); cv.width = cv.height = 64; const x = cv.getContext('2d');
+  const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(40,25,15,.38)'); g.addColorStop(.6, 'rgba(40,25,15,.14)'); g.addColorStop(1, 'rgba(40,25,15,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(cv); })();
+const shadow = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.6), new THREE.MeshBasicMaterial({map: shTex, transparent: true, depthWrite: false}));
+shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.005; scene.add(shadow);
+
+// ---------- poses ----------
+// world-space leg angles (0 = straight down, negative = forward). pitch < 0 = front up (sitting).
+const POSES = {
+  lie:    {hipY: 0.6,  pitch: 0,     fl: -1.5,  bl: -1.25, headP: 0.32, ear: 0.15, lid: 1,    jaw: 0,    tailUp: 0.25, iris: 1},
+  sphinx: {hipY: 0.6,  pitch: 0,     fl: -1.5,  bl: -1.25, headP: -0.05, ear: 0,  lid: 0.12, jaw: 0,    tailUp: 0.5,  iris: 1},
+  sit:    {hipY: 0.42, pitch: -0.7,  fl: 0.05,  bl: -1.45, headP: 0,    ear: 0,    lid: 0.1,  jaw: 0,    tailUp: 0.2,  iris: 1},
+  stand:  {hipY: 0.98, pitch: 0,     fl: 0,     bl: 0,     headP: 0.1,  ear: 0,    lid: 0.08, jaw: 0,    tailUp: 0.9,  iris: 1},
+};
+function targetPose() {
+  const s = cur.state, v = cur.variant;
+  let p;
+  if (s === 'idle') p = cur.hover ? {...POSES.sphinx, lid: 0.15, ear: -0.15, jaw: 0.25} : {...POSES.lie};
+  else if (s === 'working') {
+    if (v === 'thinking') p = {...POSES.sit, lid: 0.25};
+    else if (v === 'sniffing') p = {...POSES.stand, headP: 0.75, lid: 0.3};
+    else if (v === 'tired') p = {...POSES.sphinx, headP: 0.2, lid: 0.62, ear: 0.3, tailUp: 0.2};
+    else if (v === 'reading') p = {...POSES.sphinx, lid: 0.2, laptop: 1};
+    else p = {...POSES.sphinx, lid: 0.28, laptop: 1, headP: 0.12};
+  }
+  else if (s === 'waiting') p = {...POSES.sit, lid: -0.1, ear: -0.35, iris: 1.3, tailUp: 0.5};
+  else if (s === 'done') p = {...POSES.sit, lid: 0.55, jaw: 0.45, ear: -0.25, tailUp: 0.7};
+  else if (s === 'error') p = {...POSES.lie, lid: 0.55, headP: 0.4, ear: 0.75, tailUp: -0.9};
+  else if (s === 'stopped') p = {...POSES.stand, headP: -0.1, lid: -0.25, jaw: 0.18, ear: -0.5, iris: 0.7};
+  else p = {...POSES.lie};
+  if (cur.yawning) p = {...p, jaw: 0.85, lid: 0.9, headP: p.headP - 0.35, ear: p.ear + 0.2};
+  p.laptop = p.laptop || 0;
+  return p;
+}
+let P = {...POSES.lie, laptop: 0};
+
+// tail wiggle never stops: speed/amp by mood
+function tailMotion() {
+  const s = cur.state, v = cur.variant;
+  if (s === 'error') return {speed: 3, amp: 0.12};
+  if (s === 'idle' && !cur.hover) return {speed: 2.2, amp: 0.22};
+  if (v === 'tired') return {speed: 2.2, amp: 0.2};
+  if (s === 'done' || s === 'waiting' || v === 'typing') return {speed: 13, amp: 0.5};
+  if (s === 'stopped') return {speed: 9, amp: 0.25};
+  return {speed: 6.5, amp: 0.35};
+}
+
+// ---------- random life: blinks, ear flicks, glances, glints ----------
+let clockOff = 0;
+const now = () => performance.now() / 1000 + clockOff;
+let blinkAt = now() + 2, blinkT = -9, flickAt = now() + 3, flickT = -9, flickSide = 1, glanceAt = now() + 2, glance = {x: 0, y: 0}, glanceTo = {x: 0, y: 0}, glintAt = now() + 3, glintT = -9;
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+// ---------- loop ----------
+const L = (a, b, k) => a + (b - a) * k;
+let last = now(), phaseT0 = now(), lastDraw = 0;
+const fx = document.getElementById('fx'), v3 = new THREE.Vector3();
+function frame() {
+  requestAnimationFrame(frame);
+  const t = now(); if (t - lastDraw < 1 / 40) return; lastDraw = t;   // ~40 fps is plenty, keeps the GPU cool
+  step();
+}
+function step() {
+  const t = now();
+  const dt = Math.min(0.1, t - last); last = t;
+  const st = t - phaseT0;                       // seconds since the mood changed
+  const T = targetPose(), k = 1 - Math.exp(-dt * 7);
+  for (const key in T) P[key] = L(P[key] ?? T[key], T[key], k);
+  const s = cur.state, v = cur.variant;
+
+  // whole body
+  let bob = 0, hop = 0, spin = 0, zOff = 0, headYaw = 0.42, headRoll = 0, headNod = 0, waveR = 0, tapL = 0, tapR = 0, lookX = 0, lookY = 0, specsUp = 0;
+  const breath = Math.sin(t * (s === 'idle' && !cur.hover ? 1.4 : 2.2));
+  if (s === 'idle' && !cur.hover) { headNod = breath * 0.02; headYaw = 0.25; }
+  if (s === 'idle' && cur.hover) { headYaw = 0.55; headRoll = 0.1 * Math.sin(t * 1.5); }
+  if (s === 'working') {
+    if (v === 'thinking') { headRoll = 0.28 + 0.04 * Math.sin(t * 1.3); lookY = 0.35; lookX = -0.15;
+      const c = (st % 4.5); if (c > 2.6 && c < 3.6) { const u = Math.sin((c - 2.6) * Math.PI); waveR = -1.5 * u; specsUp = 0.045 * u; } }
+    else if (v === 'reading') { lookX = 0.45 * Math.sin(t * 2.4); lookY = -0.25; headNod = 0.05 * Math.max(0, Math.sin(t * 1.2)); headYaw = 0.3; }
+    else if (v === 'sniffing') { headYaw = 0.5 * Math.sin(t * 1.1); headNod = 0.06 * Math.sin(t * 7); lookY = -0.3; }
+    else if (v === 'tired') { bob = 0.04 * Math.sin(t * 0.9); headNod = 0.12 * (0.5 + 0.5 * Math.sin(t * 0.6)); }
+    else { lookY = -0.3; lookX = 0.12 * Math.sin(t * 3); headYaw = 0.3; headNod = 0.025 * Math.sin(t * 9);
+      tapL = 0.18 * Math.max(0, Math.sin(t * 11)); tapR = 0.18 * Math.max(0, Math.sin(t * 11 + 2.2)); }
+  }
+  if (s === 'waiting') { bob = Math.abs(Math.sin(t * 4.2)) * 0.12; waveR = -2.1 + 0.35 * Math.sin(t * 9); headRoll = -0.12; headYaw = 0.6; }
+  if (s === 'done') { const c = st % 1.8; hop = c < 0.7 ? Math.sin(c / 0.7 * Math.PI) * 0.55 : 0;
+    spin = st < 1.8 && c < 0.7 ? (c / 0.7) * Math.PI * 2 : 0; waveR = -1.2 - 0.6 * Math.abs(Math.sin(t * 6)); headYaw = 0.5; }
+  if (s === 'error') { headYaw = 0.15; lookY = -0.35; }
+  if (s === 'stopped') { const u = Math.min(1, st / 0.45); hop = Math.sin(u * Math.PI) * 0.45 * (st < 0.45 ? 1 : 0); zOff = -0.55 * (1 - Math.pow(1 - u, 3));
+    headYaw = 0.55; }
+
+  // random glances when awake and not otherwise looking somewhere
+  if (t > glanceAt) { glanceAt = t + rnd(1.5, 4); glanceTo = Math.random() < 0.4 ? {x: 0, y: 0} : {x: rnd(-0.5, 0.5), y: rnd(-0.2, 0.3)}; }
+  glance.x = L(glance.x, glanceTo.x, k); glance.y = L(glance.y, glanceTo.y, k);
+  const free = (s === 'idle' && cur.hover) || s === 'waiting' || s === 'stopped' || s === 'done' || v === 'tired' || v === 'sniffing';
+  if (free) { lookX += glance.x; lookY += glance.y; }
+
+  root.position.set(0.22, bob + hop, zOff);
+  root.rotation.y = -0.55 + 0.12 * Math.sin(t * 0.45) + spin;       // gentle 3/4 sway so the 3D reads
+  shadow.position.set(root.position.x, 0.005, root.position.z + 0.45);
+  shadow.scale.setScalar(1 - Math.min(0.35, (bob + hop) * 0.6));
+  shadow.material.opacity = 1 - Math.min(0.5, (bob + hop));
+
+  torso.position.y = P.hipY + breath * 0.012;
+  torso.rotation.x = P.pitch;
+  torso.scale.set(1 + breath * 0.012, 1 + breath * 0.016, 1);
+  legFL.rotation.x = P.fl - P.pitch - tapL; legFR.rotation.x = P.fl - P.pitch - tapR + waveR;
+  legBL.rotation.x = legBR.rotation.x = P.bl - P.pitch;
+  legFR.rotation.z = waveR ? 0.15 : 0;
+
+  // head stays level in world: cancel torso pitch
+  neck.rotation.x = -P.pitch * 0.6;
+  head.rotation.set(P.headP - P.pitch * 0.4 + headNod, headYaw, headRoll);
+
+  // ears: droop (+) / perk (-), plus a random flick
+  if (t > flickAt) { flickAt = t + rnd(2.5, 6); flickT = t; flickSide = Math.random() < 0.5 ? 1 : -1; }
+  const fk = t - flickT < 0.35 ? Math.sin((t - flickT) / 0.35 * Math.PI * 2) * 0.35 : 0;
+  const flap = (s === 'done' || s === 'waiting') ? 0.12 * Math.sin(t * 8.4) : 0;
+  earL.rotation.z = -0.06 + P.ear * 0.6 + (flickSide > 0 ? fk : 0) + flap;
+  earR.rotation.z = 0.06 - P.ear * 0.6 - (flickSide < 0 ? fk : 0) - flap;
+  earL.rotation.x = earR.rotation.x = -P.ear * 0.3;
+
+  // eyes: lids + blinks
+  if (t > blinkAt) { blinkAt = t + rnd(2, 5.5); blinkT = t; }
+  const bl = t - blinkT < 0.16 ? Math.sin((t - blinkT) / 0.16 * Math.PI) : 0;
+  const closed = Math.min(1, Math.max(P.lid, P.lid < 0.85 ? bl : 0));
+  for (const e of [eyeL, eyeR]) {
+    e.lid.rotation.x = L(-1.4, 1.62, (closed + 0.3) / 1.3);
+    e.ball.rotation.set(-lookY * 0.6, lookX * 0.7, 0);
+    e.iris.scale.set(0.064 * P.iris, 0.064 * P.iris, 0.04);
+    e.ball.visible = closed < 0.9;
+  }
+  // brows: worried (waiting/error) tilt inward-up, focused (typing) down
+  const browTilt = s === 'waiting' || s === 'error' ? 0.45 : v === 'typing' ? -0.3 : v === 'thinking' ? 0.2 : 0;
+  browL.rotation.z = browTilt; browR.rotation.z = -browTilt * (v === 'thinking' ? -1 : 1);
+  browL.position.y = 0.33 + (v === 'thinking' ? 0.04 : 0) + (s === 'stopped' ? 0.04 : 0);
+  browR.position.y = 0.33 + (s === 'stopped' ? 0.04 : 0);
+
+  _barrel.rotation.x = 0.15 * Math.sin(t * 2.3) - P.pitch * 0.3 + (bob + hop) * 0.5;
+  // mouth / nose / tongue
+  jaw.rotation.x = P.jaw * 0.6 + (v === 'sniffing' ? 0 : 0);
+  tongue.position.z = 0.24 + P.jaw * 0.12 + (v === 'typing' ? 0.02 : 0);
+  nose.scale.set(1, 1, 1);
+  nose.position.y = -0.06 + (v === 'sniffing' ? 0.012 * Math.sin(t * 22) : 0);
+
+  // specs: slide up when she pushes them, glint sweeps across now and then
+  specs.position.y = 0.1 + specsUp;
+  if (t > glintAt) { glintAt = t + rnd(3.5, 7); glintT = t; }
+  const gu = (t - glintT) / 0.6;
+  for (const [g, x] of [[glintL, 0.2], [glintR, -0.2]]) {
+    g.position.x = x + (gu < 1 ? L(-0.12, 0.12, gu) : 0);
+    g.material.opacity = gu < 1 ? Math.sin(gu * Math.PI) * 0.75 : 0;
+  }
+
+  // tail: always wiggling, a wave travelling down the chain
+  const tm = tailMotion();
+  tail.rotation.x = P.tailUp;
+  tailSegs.forEach((sg, i) => { sg.rotation.y = tm.amp * Math.sin(t * tm.speed - i * 0.7) * (0.6 + i * 0.15);
+    sg.rotation.x = i ? 0.12 * (P.tailUp > 0 ? 1 : -1) : 0; });
+
+  // tear rolls down when sad
+  tear.visible = s === 'error';
+  if (tear.visible) { const u = (t % 1.6) / 1.6; tear.position.set(0.27, 0.02 - u * 0.35, 0.47); tear.material.opacity = 0.9 * (1 - u * u); }
+
+  // laptop pops in/out
+  laptop.scale.setScalar(Math.max(0.001, P.laptop * 0.58));
+  laptop.visible = P.laptop > 0.02;
+  screenGlow.intensity = P.laptop * (0.7 + 0.15 * Math.sin(t * 5));
+  screenGlow.position.set(0, 0.7, 1.4);
+
+  renderer.render(scene, camera);
+
+  // place DOM effects over the head
+  head.getWorldPosition(v3); v3.y += 0.55; v3.project(camera);
+  fx.style.left = ((v3.x + 1) / 2 * W) + 'px'; fx.style.top = (40 + (1 - v3.y) / 2 * H) + 'px';
+}
+
+function apply() {
+  document.body.className = [cur.state, cur.variant ? 'v-' + cur.variant : '', cur.hover ? 'hover' : '', cur.yawning ? 'yawning' : '', cur.mini ? 'mini' : '', cur.msg ? 'has-msg' : '', cur.items ? 'has-items' : '', cur.hub ? 'hub' : ''].filter(Boolean).join(' ');
+}
+window.pet = {
+  set(state, text, variant) {
+    const nv = state === 'working' ? (variant || 'typing') : '';
+    if (state !== cur.state || nv !== cur.variant) phaseT0 = now();
+    const t = text || DEFAULTS[state] || '';
+    cur.state = state; cur.variant = nv; cur.msg = !!t;   // a status message always beats the hover dream cloud
+    apply();
+    const b = document.getElementById('bubble'), tip = document.getElementById('tailtip');
+    b.textContent = t;
+    b.className = tip.className = (t ? 'show ' : '') + state;
+  },
+  hover(on) { cur.hover = !!on; apply(); },
+  scale(s) { cur.scale = s; document.getElementById('root').style.transform = 'scale(' + s + ')';
+    renderer.setPixelRatio((window.devicePixelRatio || 2) * Math.max(1, s)); renderer.setSize(W, H, false); if (window.sendHit) sendHit(); },
+  mini(on) { cur.mini = !!on; apply(); },
+  yawn() { cur.yawning = true; apply(); clearTimeout(this._y); this._y = setTimeout(() => { cur.yawning = false; apply(); }, 1800); }
+};
+
+// ---------- dream hub ----------
+const hubEl = {list: document.getElementById('hublist'), title: document.getElementById('hubtitle'), count: document.getElementById('count')};
+let hubItems = [], hubOpen = false, hubMac = true, hubClock = 0;
+const post = o => window.webkit && webkit.messageHandlers.bridge && webkit.messageHandlers.bridge.postMessage(o);
+const esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+function ago(ts) { const s = Math.max(0, Date.now() / 1000 - ts); return s < 60 ? 'now' : s < 3600 ? Math.floor(s / 60) + 'm' : s < 86400 ? Math.floor(s / 3600) + 'h' : Math.floor(s / 86400) + 'd'; }
+function dur(s) { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? `${h}h ${m}m` : m ? `${m}m ${x}s` : `${x}s`; }
+function rowsLabel(n) { return n >= 1e9 ? (n / 1e9).toFixed(1) + 'B rows' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M rows' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K rows' : n + ' rows'; }
+function cardHTML(it) {
+  const x = `<button class="x" data-x="${esc(it.id)}" title="Dismiss">✕</button>`;
+  if (it.kind === 'tableau') {
+    const steps = it.steps || [{label: 'Queued'}, {label: 'Building on Bridge'}, {label: 'Swapping in'}, {label: 'Data landed'}];
+    const cur = Math.min(Math.max(it.current || 0, 0), steps.length - 1), st = it.state || 'running';
+    const bars = steps.map((p, i) => `<span class="${st === 'success' || i < cur ? 'on' : i === cur ? (st === 'running' ? 'cur' : 'on') : ''}" title="${esc(p.label)}"></span>`).join('');
+    const start = (steps[0] && steps[0].t) || it.start_epoch || it.ts;
+    const right = st === 'running' ? `<b data-since="${start}">${dur(Date.now() / 1000 - start)}</b>` : st === 'success' ? esc([it.rows != null ? rowsLabel(it.rows) : '', it.size_mb ? Math.round(it.size_mb) + ' MB' : ''].filter(Boolean).join(' · ')) : 'Failed';
+    const label = st === 'running' ? esc(steps[cur].label) : st === 'success' ? 'Data landed' : 'Refresh failed';
+    return `<div class="card ${esc(st)}" data-id="${esc(it.id)}">${x}<div class="top"><span class="chip ${esc(st)}">TABLEAU</span><span>${st === 'running' ? 'Refreshing' : ''}</span><span class="ago">${ago(it.ts)}</span></div>
+      <div class="t" title="${esc(it.title)}">${esc(it.title || 'Tableau extract refresh')}</div><div class="steps">${bars}</div>
+      <div class="meta"><span>${label}${it.stale ? ' · no update ' + ago(it.last_poll_epoch) : ''}</span><span>${right}</span></div></div>`;
+  }
+  if (it.kind === 'claude') {
+    const lab = {waiting: 'NEEDS YOU', done: 'DONE', error: 'FAILED'}[it.state] || it.state;
+    return `<div class="card" data-id="${esc(it.id)}">${x}<div class="top"><span class="chip ${esc(it.state)}">${lab}</span><span>${esc(it.title)}</span><span class="ago">${ago(it.ts)}</span></div><div class="b">${esc(it.body)}</div></div>`;
+  }
+  return `<div class="card" data-id="${esc(it.id)}">${x}<div class="top">${it.icon ? `<img src="${it.icon}">` : ''}<span>${esc(it.app)}</span><span class="ago">${ago(it.ts)}</span></div>
+    <div class="t">${esc(it.title || it.app)}</div>${it.sub ? `<div class="b">${esc(it.sub)}</div>` : ''}<div class="b">${esc(it.body)}</div></div>`;
+}
+function renderHub() {
+  const n = hubItems.length;
+  const prev = +hubEl.count.dataset.n || 0;
+  hubEl.count.textContent = n > 99 ? '99+' : n;
+  hubEl.count.dataset.n = n;
+  if (n > prev) { hubEl.count.classList.remove('bump'); void hubEl.count.offsetWidth; hubEl.count.classList.add('bump'); }
+  cur.items = n > 0; apply();
+  hubEl.title.textContent = n ? `✦ Sassy’s dream · ${n}` : '✦ Sassy’s dream';
+  let html = hubMac ? '' : `<div class="card fda" data-fda="1"><div class="t">See all your Mac notifications here</div><div class="b">Give Sassy Full Disk Access so she can read Notification Center (read-only, stays on this Mac).</div><button data-fda="1">Open settings</button></div>`;
+  html += n ? hubItems.map(cardHTML).join('') : `<div class="empty">All clear ✦<br>Nothing needs you right now</div>`;
+  hubEl.list.innerHTML = html;
+  sendHit();
+}
+function sendHit() {
+  requestAnimationFrame(() => {
+    const s = cur.scale || 1, rects = [];
+    const add = el => { const r = el.getBoundingClientRect(); if (r.width && r.height) rects.push([r.left / s, r.top / s, r.width / s, r.height / s]); };
+    if (hubOpen) { add(document.getElementById('hubhead')); add(hubEl.list); }
+    else if (cur.items) add(hubEl.count);
+    post({cmd: 'hit', rects});
+  });
+}
+hubEl.count.addEventListener('click', e => { e.stopPropagation(); post({cmd: 'hubToggle'}); });
+document.getElementById('clearall').addEventListener('click', () => post({cmd: 'hubDismiss', ids: hubItems.filter(i => !(i.kind === 'tableau' && i.state === 'running')).map(i => i.id)}));
+hubEl.list.addEventListener('click', e => {
+  const xb = e.target.closest('[data-x]'); if (xb) { e.stopPropagation(); post({cmd: 'hubDismiss', ids: [xb.dataset.x]}); return; }
+  if (e.target.closest('[data-fda]')) { post({cmd: 'openFDA'}); return; }
+  const c = e.target.closest('.card'); if (!c) return;
+  const it = hubItems.find(i => i.id === c.dataset.id); if (!it) return;
+  if (it.kind === 'tableau') return;   // nothing to open; ✕ dismisses
+  post({cmd: 'hubOpen', id: it.id, kind: it.kind, bundle: it.bundle || '', sid: it.sid || ''});
+});
+// running refreshes: tick elapsed time locally (real seconds since Tableau's start time)
+setInterval(() => document.querySelectorAll('[data-since]').forEach(b => b.textContent = dur(Date.now() / 1000 - +b.dataset.since)), 1000);
+pet.hubData = json => { const d = JSON.parse(json); hubItems = d.items || []; hubMac = d.macAccess !== false; renderHub(); };
+pet.layout = (open, left, top) => {
+  hubOpen = !!open; cur.hub = hubOpen; apply();
+  const root = document.getElementById('root'), box = document.getElementById('petbox');
+  root.style.width = (hubOpen ? 380 : 190) + 'px'; root.style.height = (hubOpen ? 430 : 260) + 'px';
+  box.style.left = (left || 0) + 'px'; box.style.top = (top || 0) + 'px';
+  sendHit();
+};
+apply();
+frame();
+// preview mode for screenshots: pet.html?state=working&v=sniffing&hover=1&yawn=1&t=1.2&text=...
+const q = new URLSearchParams(location.search);
+if (q.get('state')) { const ns = document.createElement('style'); ns.textContent = '*{transition:none!important;animation-name:none!important}'; document.head.appendChild(ns); }
+if (q.get('state')) { pet.set(q.get('state'), q.get('text') || '', q.get('v') || ''); if (q.get('hover')) pet.hover(true); if (q.get('yawn')) pet.yawn(); }
+// offscreen snapshots don't tick rAF: warm up with fixed steps (2.5 s to settle the pose, then t more seconds)
+if (q.get('state')) { const n = Math.round((2.5 + (+q.get('t') || 0)) / 0.025); phaseT0 = now() - 2.5 + 2.5;
+  phaseT0 = now(); for (let i = 0; i < n; i++) { clockOff += 0.025; last = now() - 0.025; step(); } lastDraw = now(); }
+if (q.get('items')) { const t = Date.now() / 1000;
+  pet.hubData(JSON.stringify({macAccess: q.get('fda') !== '0', items: [
+    {id: 'a', kind: 'tableau', state: 'running', title: 'sales.daily_orders_extract', current: 1, ts: t - 420, start_epoch: t - 420, steps: [{label: 'Queued', t: t - 420}, {label: 'Building on Bridge', t: t - 400}, {label: 'Swapping in'}, {label: 'Data landed'}]},
+    {id: 'b', kind: 'mac', app: 'Slack', title: 'Alex · #team', body: 'Can you check last week’s numbers before standup?', ts: t - 300},
+    {id: 'c', kind: 'claude', state: 'waiting', title: 'Claude · my-project', body: 'Allow Bash: npm run build?', ts: t - 60},
+    {id: 'd', kind: 'tableau', state: 'success', title: 'analytics.customer_summary', rows: 238108203, size_mb: 16338, current: 3, ts: t - 3600}]})); }
+if (q.get('hub')) { window.sendHit = window.sendHit || (() => {}); pet.layout(true, 95, 170); }
+window.webkit && webkit.messageHandlers.bridge && webkit.messageHandlers.bridge.postMessage({cmd: 'ready'});
+</script>
+</body></html>

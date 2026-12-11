@@ -1,0 +1,35 @@
+{
+  "name": "sassy-pet",
+  "productName": "Sassy",
+  "version": "1.0.0",
+  "description": "Sassy: a 3D Saint Bernard desktop pet that is also a full Claude Code chat (Windows + macOS).",
+  "main": "electron/main.js",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "postinstall": "node node_modules/electron/install.js",
+    "start": "electron .",
+    "selftest": "electron . --selftest",
+    "dist": "electron-builder",
+    "dist:win": "electron-builder --win",
+    "dist:mac": "electron-builder --mac",
+    "hooks:dry": "node electron/hooks-cli.js --dry-run",
+    "hooks:install": "node electron/hooks-cli.js",
+    "hooks:uninstall": "node electron/hooks-cli.js --uninstall"
+  },
+  "build": {
+    "appId": "com.abkr.sassy-pet",
+    "productName": "Sassy",
+    "files": ["electron/**", "web/**", "hooks/**", "package.json"],
+    "asarUnpack": ["hooks/**"],
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "electron/icon.png" },
+    "nsis": { "oneClick": true, "perMachine": false, "runAfterFinish": true, "shortcutName": "Sassy" },
+    "mac": { "target": ["dmg"], "category": "public.app-category.developer-tools", "icon": "electron/icon.png",
+             "extendInfo": { "LSUIElement": true } },
+    "linux": { "target": ["AppImage"], "icon": "electron/icon.png" }
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.0.0"
+  }
+}
