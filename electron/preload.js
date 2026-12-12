@@ -2,7 +2,7 @@
 // in both the native macOS build and this Electron build. On the pet page it also does what DragView does in Swift:
 // click, drag, right-click menu and hover.
 'use strict';
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const page = /pet\.html/.test(location.pathname) ? 'pet' : 'chat';
 const send = o => ipcRenderer.send('bridge', page, o);
@@ -32,4 +32,13 @@ if (page === 'pet') {
   document.addEventListener('mouseenter', () => send({ cmd: '_hover', on: true }));
   document.addEventListener('mouseleave', () => { if (!down) send({ cmd: '_hover', on: false }); });
   window.addEventListener('blur', () => { if (down) { down = false; send({ cmd: '_up' }); } });
+  // drop files, folders or links on her: they go to Claude
+  window.addEventListener('dragover', e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+  window.addEventListener('drop', e => {
+    e.preventDefault();
+    const paths = [...(e.dataTransfer.files || [])].map(f => { try { return webUtils.getPathForFile(f); } catch (er) { return ''; } }).filter(Boolean);
+    const urls = paths.length ? [] : (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain') || '')
+      .split(/\r?\n/).map(s => s.trim()).filter(s => /^https?:\/\//i.test(s));
+    send({ cmd: '_drop', paths, urls });
+  });
 }

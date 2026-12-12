@@ -9,6 +9,8 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const Woof = require('./woof');
+const Rules = require('./rules');
+const Buddy = require('./buddy');
 const { NotificationHub } = require('./hub');
 
 const IS_WIN = process.platform === 'win32', IS_MAC = process.platform === 'darwin';
@@ -327,6 +329,17 @@ function petMenu() {
     { label: 'Play Sad Whimper', click: () => whimper(true) },
     { label: 'Play Sleepy Yawn', click: () => yawn(true) },
     { type: 'separator' },
+    { label: '☀ Plan My Day with Sassy', click: () => planDay() },
+    exists(Buddy.todayFile()) ? { label: "Show Today's Plan", click: () => showBrief() } : null,
+    { label: 'Plan My Day Every Weekday at 8:30', type: 'checkbox', checked: !!S.briefTime,
+      click: m => { S.briefTime = m.checked ? '08:30' : null; save(); } },
+    { label: 'Usage Digest', click: () => showDigest() },
+    { label: 'Safety Rules', submenu: [
+      { label: 'Answer routine prompts for me', type: 'checkbox', checked: Rules.load().enabled !== false, click: m => Rules.setEnabled(m.checked) },
+      { label: 'Show rules and recent decisions', click: () => showRules() },
+      { label: 'Edit rules file…', click: () => { Rules.load(); shell.openPath(Rules.FILE); } }] },
+    { label: 'Quick answers: Ctrl+Alt+Y allow · Ctrl+Alt+N deny', enabled: false },
+    { type: 'separator' },
     hooksInstalled()
       ? { label: 'Terminal sessions: tracked ✓', enabled: false }
       : { label: 'Track Terminal Sessions…', click: () => setupHooks() },
@@ -334,7 +347,7 @@ function petMenu() {
     { type: 'separator' },
     { label: 'Quit Sassy', click: () => { quitting = true; app.quit(); } },
   ];
-  return Menu.buildFromTemplate(t);
+  return Menu.buildFromTemplate(t.filter(Boolean));
 }
 
 function loginItem(on) {
@@ -435,6 +448,7 @@ ipcMain.on('bridge', (e, page, body) => {
       case '_down': petDown(); break;
       case '_up': petUp(); break;
       case '_menu': petMenu().popup({ window: petWin }); break;
+      case '_drop': onDrop(Array.isArray(body.paths) ? body.paths.map(String) : [], Array.isArray(body.urls) ? body.urls.map(String) : []); break;
       case '_hover': petJS(`window.pet && pet.hover(${!!body.on})`); break;
       default: hubCommand(body.cmd, body);
     }
@@ -475,9 +489,13 @@ function chatCommand(cmd, body) {
         resp = { behavior: 'deny', message: body.message || "The user denied this. Don't do it; ask what they want instead." };
       }
       session.respond(body.requestId, resp);
+      ownPending.delete(body.requestId);
       setOwn('working', 'On it…');
       break;
     }
+    case 'planDay': planDay(); break;
+    case 'digest': showDigest(); break;
+    case 'openRules': showRules(); break;
     case 'interrupt': interrupted = true; if (session.isRunning) session.control({ subtype: 'interrupt' }); break;
     case 'setMode':
       S.mode = body.value || 'default'; save();
@@ -811,6 +829,18 @@ function handleLine(line, o) {
       const rid = o.request_id || '', req = o.request || {};
       if (req.subtype === 'can_use_tool') {
         const tool = req.tool_name || '';
+        // safety rules: answer routine prompts without bothering you (never questions or plans)
+        const dec = Rules.decide(tool, req.input || {}, S.cwd);
+        if (dec.decision === 'allow' || dec.decision === 'deny') {
+          const allow = dec.decision === 'allow';
+          session.respond(rid, allow ? { behavior: 'allow', updatedInput: req.input || {} }
+            : { behavior: 'deny', message: `Blocked by the user's safety rule ${dec.rule}. Don't retry it; ask the user what they want instead.` });
+          Rules.record({ src: 'chat', tool, input: clipInput(req.input), decision: dec.decision, rule: dec.rule, cwd: S.cwd });
+          note(`${allow ? '✓ Auto-allowed' : '✕ Blocked'} ${req.display_name || tool} · rule ${dec.rule}`, allow ? 'info' : 'warn');
+          setOwn('working', allow ? 'On it…' : 'Blocked by a rule');
+          return;            // no card for this one
+        }
+        ownPending.set(rid, { tool, input: req.input || {}, display: req.display_name || tool, since: nowS() });
         const t = tool === 'AskUserQuestion' ? 'Woof! I have a question' : tool === 'ExitPlanMode' ? 'Woof! Plan ready to review'
           : `Woof! OK to use ${req.display_name || tool}?`;
         setOwn('waiting', t);
@@ -820,9 +850,11 @@ function handleLine(line, o) {
       }
       break;
     }
-    case 'control_cancel_request': setOwn('working', 'On it…'); break;
+    case 'control_cancel_request': ownPending.delete(o.request_id); setOwn('working', 'On it…'); break;
     case 'result': {
+      ownPending.clear();
       const isErr = o.is_error === true || (o.subtype || '') !== 'success';
+      recordUsage({ src: 'chat', ok: !isErr && !interrupted, cost: o.total_cost_usd || 0, ms: o.duration_ms || 0, cwd: S.cwd });
       if (interrupted) { setOwn('stopped', 'Stopped!'); interrupted = false; }
       else if (isErr) { setOwn('error', 'Hmm, something went wrong'); whimper(); }
       else {
@@ -920,8 +952,10 @@ function refreshPet() {
   if (!petWin) return;
   // heartbeat: the PermissionRequest / Stop hooks only wait for an answer while Sassy is running
   try { const t = new Date(); fs.utimesSync(ALIVE, t, t); } catch (e) { try { fs.writeFileSync(ALIVE, ''); } catch (e2) {} }
+  autoAnswerTerminal();
   pushSessions();
   const ext = externalStatuses();
+  escalate(ext);
   for (const s of ext) if (s.state === 'waiting' && !notifiedWaiting.has(s.id + s.ts)) {
     notifiedWaiting.add(s.id + s.ts);
     notify(s.text ? s.text.replace('Woof! ', '') : 'A Claude session needs you', true, s.id);
@@ -952,6 +986,178 @@ function refreshPet() {
 }
 
 // ---------- terminal hooks (explicit approval: the diff is shown before anything changes) ----------
+// =====================================================================================================
+// Power features (Windows + macOS): safety rules, quick answers, escalation, drop-on-pet, usage digest,
+// and "Plan my day with Sassy" (your buddy reads email / chat / calendar through your Claude connectors).
+// =====================================================================================================
+const ownPending = new Map();              // request_id -> {tool, input, display, since}: cards open in Sassy's chat
+const autoDone = new Set();                // terminal pending ids already answered by a rule
+const escalated = new Set();
+const USAGE = path.join(ROOT, 'usage.jsonl');
+const clipInput = i => { try { const s = JSON.stringify(i || {}); return s.length > 400 ? s.slice(0, 400) + '…' : JSON.parse(s); } catch (e) { return {}; } };
+function recordUsage(e) { try { fs.appendFileSync(USAGE, JSON.stringify(Object.assign({ ts: nowS() }, e)) + '\n'); } catch (er) {} }
+function readJSONL(f) { try { return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch (e) { return null; } }).filter(Boolean); } catch (e) { return []; } }
+
+function writeExtAnswer(sid, pid, ans) {
+  if (process.env.SASSY_DEBUG) console.log('[sassy] answer', sid, pid, JSON.stringify(ans));
+  mkdirp(ANSWERS_DIR);
+  writeAtomic(path.join(ANSWERS_DIR, `${sid}.${pid}.json`), JSON.stringify(ans));
+}
+
+/** Terminal sessions: answer pending prompts that your rules cover (runs every second from refreshPet). */
+function autoAnswerTerminal() {
+  for (const f of listDir(STATUS_DIR)) {
+    if (!f.endsWith('.json')) continue;
+    const o = readJSON(path.join(STATUS_DIR, f));
+    if (!o || o.own || !SID_RE.test(o.session_id || '')) continue;
+    for (const p of o.pending || []) {
+      const key = o.session_id + ':' + p.id;
+      if (autoDone.has(key) || !/^p[0-9]+$/.test(p.id || '') || exists(path.join(ANSWERS_DIR, `${o.session_id}.${p.id}.json`))) continue;
+      const dec = Rules.decide(p.tool_name, p.tool_input || {}, o.cwd || '');
+      if (dec.decision !== 'allow' && dec.decision !== 'deny') continue;
+      autoDone.add(key);
+      writeExtAnswer(o.session_id, p.id, dec.decision === 'allow' ? { behavior: 'allow' }
+        : { behavior: 'deny', message: `Blocked by the user's safety rule ${dec.rule}. Don't retry it; ask the user what they want instead.` });
+      Rules.record({ src: 'terminal', sid: o.session_id, tool: p.tool_name, input: clipInput(p.tool_input), decision: dec.decision, rule: dec.rule, cwd: o.cwd });
+    }
+  }
+}
+
+/** Ctrl+Alt+Y / Ctrl+Alt+N: answer the oldest waiting prompt from any app. Questions and plans open the chat. */
+function quickAnswer(allow) {
+  if (process.env.SASSY_DEBUG) console.log('[sassy] quickAnswer', allow);
+  const label = allow ? '✓ Allowed (Ctrl+Alt+Y)' : '✕ Denied (Ctrl+Alt+N)';
+  const own = [...ownPending.entries()].sort((a, b) => a[1].since - b[1].since)[0];
+  if (own) {
+    const [rid, p] = own;
+    if (p.tool === 'AskUserQuestion' || p.tool === 'ExitPlanMode') { showChat(); return; }
+    session.respond(rid, allow ? { behavior: 'allow', updatedInput: p.input } : { behavior: 'deny', message: "The user denied this. Don't do it; ask what they want instead." });
+    ownPending.delete(rid);
+    toChat({ type: 'sassy', kind: 'cardDone', id: rid, label });
+    Rules.record({ src: 'hotkey', tool: p.tool, input: clipInput(p.input), decision: allow ? 'allow' : 'deny' });
+    setOwn('working', allow ? 'On it…' : 'Okay, not doing that');
+    return;
+  }
+  // terminal sessions: oldest pending prompt
+  let best = null;
+  for (const f of listDir(STATUS_DIR)) {
+    if (!f.endsWith('.json')) continue;
+    const o = readJSON(path.join(STATUS_DIR, f));
+    if (!o || o.own) continue;
+    for (const p of o.pending || []) {
+      // skip prompts already answered (by a rule or an earlier key press) that the hook hasn't collected yet
+      if (autoDone.has(o.session_id + ':' + p.id) || exists(path.join(ANSWERS_DIR, `${o.session_id}.${p.id}.json`))) continue;
+      if (!best || (p.ts || 0) < (best.p.ts || 0)) best = { o, p };
+    }
+  }
+  if (!best) { petJS(`window.pet && pet.set('idle', 'Nothing is waiting on you', '')`); setTimeout(() => { shownKey = ''; refreshPet(); }, 2500); return; }
+  if (best.p.tool_name === 'AskUserQuestion' || best.p.tool_name === 'ExitPlanMode') { showChat(); js(`sassy.showSessions(true, ${jsLit(best.o.session_id)})`); return; }
+  writeExtAnswer(best.o.session_id, best.p.id, allow ? { behavior: 'allow' } : { behavior: 'deny', message: "The user denied this. Don't do it; ask what they want instead." });
+  Rules.record({ src: 'hotkey', sid: best.o.session_id, tool: best.p.tool_name, input: clipInput(best.p.tool_input), decision: allow ? 'allow' : 'deny' });
+  petJS(`window.pet && pet.set('working', ${jsLit(allow ? 'Allowed ✓ ' + basename(best.o.cwd) : 'Denied ✕ ' + basename(best.o.cwd))}, 'typing')`);
+  setTimeout(() => { shownKey = ''; refreshPet(); }, 2000);
+}
+
+/** Something has waited on you too long: bubble → woof (60 s) → toast again (3 min). */
+function escalate(ext) {
+  const now = nowS(), waiting = ext.filter(s => s.state === 'waiting').map(s => ({ id: s.id, text: s.text, since: s.ts }));
+  const own = [...ownPending.values()].sort((a, b) => a.since - b.since)[0];
+  if (own) waiting.push({ id: 'own', text: `OK to use ${own.display}?`, since: own.since });
+  for (const w of waiting) {
+    const age = now - (w.since || now), k1 = w.id + ':' + Math.floor(w.since) + ':1', k2 = w.id + ':' + Math.floor(w.since) + ':2';
+    if (age > 60 && !escalated.has(k1)) { escalated.add(k1); woof(); petJS('window.pet && pet.hover(true)'); setTimeout(() => petJS('window.pet && pet.hover(false)'), 2500); }
+    if (age > 180 && !escalated.has(k2)) { escalated.add(k2); notify('Still waiting on you: ' + String(w.text || '').replace('Woof! ', ''), true, w.id === 'own' ? null : w.id); }
+  }
+}
+
+/** Files, folders or links dropped on the pet go into the chat composer. */
+function onDrop(paths, urls) {
+  const items = [...(paths || []), ...(urls || [])].filter(Boolean);
+  if (!items.length) return;
+  showChat();
+  toChat({ type: 'sassy', kind: 'insert', text: 'Take a look at ' + (items.length > 1 ? 'these' : 'this') + ':\n' + items.map(p => '- ' + p).join('\n') + '\n' });
+  petJS(`window.pet && pet.set('working', 'Ooh, what did you bring me?', 'sniffing')`);
+  setTimeout(() => { shownKey = ''; refreshPet(); }, 2500);
+}
+
+/** "Plan my day with Sassy": a fresh chat in your home folder, so you can follow up on anything she finds. */
+function planDay() {
+  showChat();
+  session.stop(); sessionId = null; resumeNext = null;
+  if (S.cwd !== HOME) { S.cwd = HOME; save(); }
+  pushMeta(true);
+  note('☀ Sassy is reading your email, chat threads and calendar (read-only) to plan your day.');
+  setTimeout(() => toChat({ type: 'sassy', kind: 'send', text: Buddy.prompt() }), 300);
+}
+
+/** Every weekday at S.briefTime ("08:30"): run the plan in the background, toast when it's ready. */
+let briefRunning = false;
+function briefTick() {
+  if (!S.briefTime || briefRunning) return;
+  const now = new Date(), [hh, mm] = S.briefTime.split(':').map(Number);
+  if (now.getDay() === 0 || now.getDay() === 6) return;
+  if (now.getHours() * 60 + now.getMinutes() < hh * 60 + mm) return;
+  if (exists(Buddy.todayFile()) || S.briefFailedOn === now.toDateString()) return;
+  const claude = ShellEnv.which('claude'); if (!claude || !ShellEnv.env) return;
+  briefRunning = true;
+  Buddy.runHeadless({ claude, cwd: HOME, mode: S.mode === 'default' ? 'auto' : S.mode, env: Object.assign({}, ShellEnv.env, { SASSY_CHILD: '1' }) })
+    .then(({ file }) => { notify('☀ Your plan for today is ready', true); S.lastBrief = file; save(); petJS(`window.pet && pet.set('done', 'Your day plan is ready!', '')`); })
+    .catch(e => { S.briefFailedOn = now.toDateString(); save(); console.warn('brief failed', e.message); })
+    .finally(() => { briefRunning = false; });
+}
+function showBrief() {
+  const f = exists(Buddy.todayFile()) ? Buddy.todayFile() : S.lastBrief;
+  if (!f || !exists(f)) { planDay(); return; }
+  showChat(); pushMeta(true);
+  toChat({ type: 'assistant', message: { id: 'brief-' + Date.now(), content: [{ type: 'text', text: fs.readFileSync(f, 'utf8') }] } });
+}
+
+const assistantMd = text => toChat({ type: 'assistant', message: { id: 'sassy-' + Date.now(), content: [{ type: 'text', text }] } });
+
+function showDigest() {
+  showChat();
+  const now = nowS(), day = 86400;
+  const sum = (rows, since) => {
+    const r = rows.filter(x => x.ts >= since);
+    return { n: r.length, ok: r.filter(x => x.ok).length, cost: r.reduce((a, x) => a + (x.cost || 0), 0), min: r.reduce((a, x) => a + (x.ms || 0), 0) / 60000 };
+  };
+  const u = readJSONL(USAGE), d = readJSONL(Rules.LOG);
+  const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+  const t = sum(u, midnight / 1000), w = sum(u, now - 7 * day);
+  const auto = d.filter(x => x.ts >= now - 7 * day);
+  const folders = {}; u.filter(x => x.ts >= now - 7 * day).forEach(x => { const k = basename(x.cwd); folders[k] = (folders[k] || 0) + (x.cost || 0); });
+  const top = Object.entries(folders).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  assistantMd(`## Your Sassy digest
+| | Today | Last 7 days |
+|---|---|---|
+| Tasks finished | ${t.n} | ${w.n} |
+| Succeeded | ${t.ok} | ${w.ok} |
+| Claude time | ${t.min.toFixed(1)} min | ${w.min.toFixed(1)} min |
+| Cost (Sassy chats) | $${t.cost.toFixed(2)} | $${w.cost.toFixed(2)} |
+| Prompts answered for you | ${auto.filter(x => x.ts >= midnight / 1000).length} | ${auto.length} |
+
+${top.length ? '**Most expensive folders this week:** ' + top.map(([k, v]) => `${k} ($${v.toFixed(2)})`).join(', ') : ''}
+
+Terminal sessions' cost isn't visible to Sassy; run \`/cost\` there.`);
+}
+
+function showRules() {
+  showChat();
+  const r = Rules.load(), last = readJSONL(Rules.LOG).slice(-8).reverse();
+  assistantMd(`## Safety rules ${r.enabled ? '(on)' : '(off)'}
+Sassy answers routine prompts from these rules. **Deny** beats **ask** beats **allow**; anything else shows a card. Questions and plans always come to you. An allow rule never covers chained commands (\`&&\`, \`;\`, \`|\`, \`$( )\`).
+
+**Allow:** ${r.allow.map(x => '`' + x + '`').join(' · ')}
+
+**Always ask:** ${r.ask.map(x => '`' + x + '`').join(' · ')}
+
+**Deny:** ${r.deny.map(x => '`' + x + '`').join(' · ')}
+
+Edit them in \`${Rules.FILE}\` (changes apply right away). Turn them off from the pet's right-click menu.
+
+${last.length ? '**Recent decisions:**\n' + last.map(x => `- ${new Date(x.ts * 1000).toLocaleTimeString()} · ${x.decision} · ${x.tool} ${x.input && x.input.command ? '`' + String(x.input.command).slice(0, 60) + '`' : ''} · ${x.rule || x.src}`).join('\n') : ''}`);
+}
+
 function findPython() {
   const cands = IS_WIN ? [['py', ['-3']], ['python', []], ['python3', []]] : [['python3', []], ['python', []]];
   for (const [c, pre] of cands) {
@@ -1022,6 +1228,10 @@ if (!selftest && !app.requestSingleInstanceLock()) {
     setInterval(refreshPet, 1000);
     setInterval(hubTick, 3000);
     if (!globalShortcut.register(HOTKEY, toggleChat)) console.warn('Sassy: hotkey ' + HOTKEY + ' is taken by another app');
+    for (const [key, allow] of [['Control+Alt+Y', true], ['Control+Alt+N', false]])
+      if (!globalShortcut.register(key, () => quickAnswer(allow))) console.warn('Sassy: hotkey ' + key + ' is taken by another app');
+    setInterval(briefTick, 60 * 1000);
+    Rules.load();                      // writes the default rules file on first run
     if (selftest) setTimeout(showChat, 800);
     screen.on('display-removed', () => { const wa = screen.getPrimaryDisplay().workArea; if (!screen.getAllDisplays().some(d => petBox.x >= d.bounds.x && petBox.x < d.bounds.x + d.bounds.width)) { petBox = { x: wa.x + wa.width - PET_W * S.scale - 24, y: wa.y + wa.height - PET_H * S.scale - 24 }; applyScale(false); } });
   });

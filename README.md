@@ -35,6 +35,15 @@ npm run dist:mac   # dist/Sassy-1.0.0.dmg         (run on a Mac)
 - **Approvals**: tool permission requests, AskUserQuestion and plan reviews appear as cards in the chat.
 - **Continue in Terminal** (⋯ menu) opens the same conversation in Windows Terminal (or cmd) / Terminal.app. Send another message in Sassy and she picks it back up.
 
+### Sassy, your buddy who's always there for you
+
+- **☀ Plan my day.** Right-click the pet, or open ⋯ in the chat. Sassy reads your email, Slack/Teams threads and calendar through the connectors your Claude Code already has, **read-only**. Then she drafts today's plan: meetings to prep for, emails that need a reply (with one-line drafts), threads waiting on you, top 3 priorities and a time-blocked schedule. Tick **Plan My Day Every Weekday at 8:30** to get it in the background with a notification. Connect Gmail / Outlook, Google Calendar and Slack at **claude.ai → Settings → Connectors**; they appear in Claude Code automatically. Plans are saved in `~/.claude-pet/briefs/`.
+- **Safety rules.** Sassy answers routine permission prompts for you, in her chat and in your terminal sessions, using `~/.claude-pet/rules.json`. Rules use Claude Code's style: `Bash(npm test*)`, `Read({project}/*)`, `mcp__server__*`. **Deny** beats **ask** beats **allow**; anything unmatched still shows a card. Questions and plan reviews always come to you, and an allow rule never covers chained commands (`&&`, `;`, `|`, `$( )`). Every automatic decision goes to `~/.claude-pet/decisions.jsonl`; see them under ⋯ → Safety rules.
+- **Quick answers from any app.** **Ctrl+Alt+Y** allows the oldest waiting prompt, **Ctrl+Alt+N** denies it. Questions and plans open the chat instead.
+- **She won't let you forget.** A prompt waiting over a minute gets a woof and a nudge; after 3 minutes, another notification.
+- **Drop anything on her.** Drag files, folders or links onto the pet and they go into the chat as context.
+- **Usage digest.** Tasks finished, success rate, Claude time, cost of Sassy chats, and prompts she answered for you, today and over 7 days.
+
 ### Moods
 
 | State | Pose |

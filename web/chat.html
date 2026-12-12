@@ -184,11 +184,14 @@ body.sess #sess{display:block}
   <button class="hbtn icon" id="more" title="More" aria-label="More">⋯</button>
 </div>
 <div id="menu">
+  <div data-a="planDay">☀ Plan my day</div>
   <div data-a="newChat">New chat</div>
   <div data-a="continueLast">Continue last chat in this folder</div>
   <div data-a="pickFolder">Change folder…</div>
   <div data-a="openTerminal">Continue in Terminal</div>
   <div data-a="togglePin" id="pinItem">Keep window on top</div>
+  <div data-a="digest">Usage digest</div>
+  <div data-a="openRules">Safety rules…</div>
   <div class="hint" id="hookHint"></div>
 </div>
 <div id="log"></div>
@@ -485,6 +488,9 @@ function recv(line) {
     case 'sassy':
       if (o.kind === 'meta') onMeta(o);
       else if (o.kind === 'note') note(o.text, o.level);
+      else if (o.kind === 'cardDone') { finishCard(o.id, o.label); setActivity('On it…'); }
+      else if (o.kind === 'insert') { showSessions(false); inp.value = (inp.value ? inp.value.replace(/\s*$/, '') + '\n' : '') + o.text; autosize(); inp.focus(); }
+      else if (o.kind === 'send') { showSessions(false); inp.value = o.text; autosize(); send(); }
       else if (o.kind === 'exit') { pending = 0; setBusy(false); note('Claude stopped (exit ' + o.code + '). Send a message to pick the conversation back up.' + (o.code && o.stderr ? '\n' + o.stderr.split('\n').slice(-4).join(' ') : ''), o.code ? 'error' : ''); }
       else if (o.kind === 'replay_start') { replaying = true; log.innerHTML = ''; note('Continuing your last conversation in ' + META.folder + ' (' + o.count + ' entries)'); }
       else if (o.kind === 'extAttached' || o.kind === 'extAttachErr') extAttached(o);
