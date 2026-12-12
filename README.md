@@ -44,6 +44,15 @@ npm run dist:mac   # dist/Sassy-1.0.0.dmg         (run on a Mac)
 - **Drop anything on her.** Drag files, folders or links onto the pet and they go into the chat as context.
 - **Usage digest.** Tasks finished, success rate, Claude time, cost of Sassy chats, and prompts she answered for you, today and over 7 days.
 
+### Play with her
+- **She watches you.** While she's awake, her eyes and head follow your cursor around the screen.
+- **Pet her.** Rub the mouse back and forth over her: she leans in, squints happily, wags and shows hearts.
+- **Pick her up.** While you drag her she dangles and paddles; put her down for a little bounce. Shake her hard and she gets dizzy, with stars.
+- **She has a life.** Left alone she chases her tail, does a play-bow stretch or looks around (mostly stretches in the morning). From 22:00 to 06:00 she just sleeps.
+- **Streak party.** Three tasks done within 20 minutes earns confetti.
+- **Her dream circle** (the purple badge) closes with ✕, Esc, by moving the mouse away, after 30 s, or when you open a card.
+- **Reply from Sassy any time.** Type your reply while Claude is still working; she queues it and hands it over the moment the turn ends.
+
 ### Moods
 
 | State | Pose |

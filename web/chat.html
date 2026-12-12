@@ -733,10 +733,12 @@ function replyBox(rb, r) {
       replyBox(rb, r);
     };
     const send = () => {
-      let t = ta.value.trim(); if ((!t && !rb._atts.length) || !rb._r.awaiting_reply) return;
+      let t = ta.value.trim(); if (!t && !rb._atts.length) return;
       if (rb._atts.length) t = (t || 'Please look at the attached files.') + '\n\nAttached from Sassy (read each with the Read tool):\n' + rb._atts.map(a => '- ' + a.path).join('\n');
+      // while Claude is still working the reply is queued and delivered the moment the turn ends
       post({cmd: 'extReply', sid: rb._r.session_id, text: t}); ta.value = ''; ta.style.height = ''; rb._atts = []; renderReplyAtts(rb);
-      rb._sent = true; replyBox(rb, rb._r);
+      if (rb._r.awaiting_reply) rb._sent = true; else rb._queuedLocal = true;
+      replyBox(rb, rb._r);
     };
     bt.onclick = e => { e.stopPropagation(); send(); };
     ta.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };
@@ -756,12 +758,17 @@ function replyBox(rb, r) {
   cs.checked = on; cd.checked = dOn;
   rb.querySelector('.rd').style.display = on && r.cwd ? '' : 'none';
   rb.classList.toggle('on', on); rb.classList.toggle('held', held);
-  bt.disabled = !held;
+  // Sassy's main process owns the queue (r.queued); the local flag only bridges until her next update
+  const queued = !!r.queued || !!rb._queuedLocal;
+  if (r.queued) rb._queuedLocal = false;
+  bt.disabled = !on || (rb._sent && !!r.awaiting_reply);
+  bt.textContent = held ? 'Send' : 'Queue';
   if (rb._err) { hint.textContent = rb._err; rb._err = ''; return; }
   hint.textContent = (!on ? 'Answer this session from here. When Claude finishes, the terminal waits for your reply in Sassy.'
     : held ? 'The terminal is waiting for your reply here. Turn this off to hand it back to the terminal.'
+    : queued ? 'Queued ✓ Your reply goes to Claude the moment this turn finishes.'
     : rb._sent ? 'Sent. Claude is continuing in ' + appName(r) + '…'
-    : (r.state === 'working' || r.state === 'waiting') ? 'When Claude finishes this turn, the terminal will wait for your reply here.'
+    : (r.state === 'working' || r.state === 'waiting') ? 'Claude is still working. Type now: your reply is queued and goes in when this turn finishes.'
     : 'On. Takes effect from the next time Claude finishes (send one prompt in the terminal first).')
     + (dOn && !held ? ' On for every session in ' + folder + ', including new ones.' : '');
 }

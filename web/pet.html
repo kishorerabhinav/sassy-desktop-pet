@@ -62,7 +62,21 @@ body.idle:not(.hover) .z,body.v-tired .z{animation:zz 3s ease-out infinite}
 @keyframes dot{50%{transform:translateY(-5px)}}
 body.v-thinking #dots{opacity:1}
 .heart{position:absolute;color:#E8435A;font:16px/1 -apple-system,system-ui,"Segoe UI";opacity:0}
-body.done .heart{animation:heart 1.6s ease-out infinite}
+body.done .heart,body.a-pet .heart{animation:heart 1.6s ease-out infinite}
+/* interactive moments */
+#hubhead .hb{display:flex;gap:5px;align-items:center}
+#hubhead #hubclose{width:22px;height:22px;padding:0;border-radius:50%;font:700 11px/22px system-ui,"Segoe UI";text-align:center}
+#hubhead #hubclose:hover{background:#DCD0FF}
+#stars{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;opacity:0;transition:opacity .2s}
+body.a-dizzy #stars{opacity:1}
+#stars i{position:absolute;font-style:normal;color:#F2B21E;font-size:13px;animation:orbitS 1.1s linear infinite}
+#stars i:nth-child(2){animation-delay:-.37s}#stars i:nth-child(3){animation-delay:-.74s}
+@keyframes orbitS{0%{transform:rotate(0deg) translateX(24px) rotate(0deg) scaleY(.5)}100%{transform:rotate(360deg) translateX(24px) rotate(-360deg) scaleY(.5)}}
+#confetti{position:absolute;left:0;top:40px;width:190px;height:220px;pointer-events:none;overflow:hidden}
+#confetti i{position:absolute;top:-12px;width:6px;height:10px;border-radius:2px;opacity:.95;animation:fall 1.9s cubic-bezier(.3,.6,.5,1) forwards}
+@keyframes fall{to{transform:translateY(240px) rotate(540deg);opacity:0}}
+body.mini #confetti,body.mini #stars{display:none}
+body.a-pet .z,body.a-spin .z,body.a-wheee .z,body.a-land .z,body.a-dizzy .z,body.a-party .z,body.a-look .z{display:none}
 .heart:nth-of-type(2){animation-delay:.5s!important;margin-left:-26px}.heart:nth-of-type(3){animation-delay:1s!important;margin-left:24px}
 @keyframes heart{0%{opacity:0;transform:translateY(0) scale(.5)}25%{opacity:1;transform:translateY(-10px) scale(1.1)}100%{opacity:0;transform:translateY(-44px) scale(.9)}}
 
@@ -125,7 +139,7 @@ body.hub #bubble,body.hub #tailtip,body.hub #dream{display:none}
 </style></head>
 <body class="idle">
 <div id="root">
-<div id="hub"><div id="hubcircle"></div><div id="hubhead"><span id="hubtitle">✦ Sassy’s dream</span><button id="clearall">Clear all</button></div><div id="hublist"></div></div>
+<div id="hub"><div id="hubcircle"></div><div id="hubhead"><span id="hubtitle">✦ Sassy’s dream</span><span class="hb"><button id="clearall">Clear all</button><button id="hubclose" title="Close (Esc)" aria-label="Close">✕</button></span></div><div id="hublist"></div></div>
 <div id="petbox">
   <div id="aura"><div class="o"><i></i></div><div class="o"><i></i></div></div>
   <div id="count"></div>
@@ -134,7 +148,9 @@ body.hub #bubble,body.hub #tailtip,body.hub #dream{display:none}
     <span class="z">z</span><span class="z">z</span><span class="z">z</span>
     <div id="dots"><i></i><i></i><i></i></div>
     <span class="heart">♥</span><span class="heart">♥</span><span class="heart">♥</span>
+    <div id="stars"><i>✦</i><i>✦</i><i>✦</i></div>
   </div>
+  <div id="confetti"></div>
   <div id="bubble"></div><div id="tailtip"></div>
   <div id="dream"><div class="cloud" lang="hi">हाँ जी! मैं हूँ सैसी!</div><i class="puff p1"></i><i class="puff p2"></i><span class="spark s1">✦</span><span class="spark s2">✦</span></div>
   <div class="badge" id="b-clock"><svg viewBox="0 0 14 14"><path d="M7 2.5V7l3 2" stroke="#fff" stroke-width="2" stroke-linecap="round" fill="none"/></svg></div>
@@ -386,18 +402,44 @@ function step() {
   const free = (s === 'idle' && cur.hover) || s === 'waiting' || s === 'stopped' || s === 'done' || v === 'tired' || v === 'sniffing';
   if (free) { lookX += glance.x; lookY += glance.y; }
 
+  // she watches your cursor while she's awake (not while busy reading or typing for Claude)
+  const awake = !(s === 'idle' && !cur.hover) && s !== 'error';
+  if (cur.look && t - cur.look.t < 1.2 && awake && !(s === 'working' && v !== 'thinking')) {
+    const lx = Math.max(-1, Math.min(1, cur.look.x)), ly = Math.max(-1, Math.min(1, cur.look.y));
+    lookX = L(lookX, lx * 0.8, 0.85); lookY = L(lookY, -ly * 0.5, 0.85); headYaw += lx * 0.38; headNod += ly * 0.08;
+  }
+  // interactive moments, layered over the mood: petting, tail chase, stretch, carried, landing, dizzy, party
+  let actLid = null, actTail = null, squash = 1, bow = 0, dangle = 0;
+  const A = cur.act, at = A ? t - A.t0 : 0;
+  if (A && at > A.dur) { cur.act = null; apply(); }
+  else if (A) {
+    const u = at / A.dur;
+    if (A.name === 'pet') { headRoll = 0.32 * Math.sin(at * 3.2); headYaw = 0.6; actLid = 0.62; actTail = {speed: 15, amp: 0.6}; P.jaw = L(P.jaw, 0.35, 0.2); }
+    else if (A.name === 'spin') { spin += u * Math.PI * 4; hop = Math.abs(Math.sin(u * Math.PI * 4)) * 0.18; actTail = {speed: 18, amp: 0.7}; headYaw = 0.8; actLid = 0.2; }
+    else if (A.name === 'stretch') { const w = Math.sin(Math.min(1, u * 1.25) * Math.PI); bow = 0.45 * w; actLid = 0.15 + 0.5 * w; if (w > 0.5) P.jaw = L(P.jaw, 0.6, 0.15); actTail = {speed: 9, amp: 0.4}; }
+    else if (A.name === 'look') { headYaw = 0.9 * Math.sin(u * Math.PI * 2); lookX = 0.6 * Math.sin(u * Math.PI * 2); actLid = 0.12; }
+    else if (A.name === 'wheee') { hop = 0.28 + 0.05 * Math.sin(at * 9); dangle = 1; actLid = -0.15; actTail = {speed: 16, amp: 0.65}; P.jaw = L(P.jaw, 0.4, 0.2); }
+    else if (A.name === 'land') { squash = 1 - 0.2 * Math.sin(Math.min(1, u * 1.6) * Math.PI) * (1 - u); actLid = 0.1; }
+    else if (A.name === 'dizzy') { headRoll = 0.38 * Math.sin(at * 5.5); headYaw = 0.4 + 0.3 * Math.sin(at * 3); lookX = 0.6 * Math.cos(at * 7); lookY = 0.4 * Math.sin(at * 7); actLid = 0.25; }
+    else if (A.name === 'party') { const c = at % 0.9; hop = c < 0.5 ? Math.sin(c / 0.5 * Math.PI) * 0.5 : 0; spin += c < 0.5 ? c / 0.5 * Math.PI * 2 : 0; actLid = 0.55; actTail = {speed: 18, amp: 0.7}; waveR = -1.6; P.jaw = L(P.jaw, 0.45, 0.2); }
+  }
+
   root.position.set(0.22, bob + hop, zOff);
   root.rotation.y = -0.55 + 0.12 * Math.sin(t * 0.45) + spin;       // gentle 3/4 sway so the 3D reads
   shadow.position.set(root.position.x, 0.005, root.position.z + 0.45);
   shadow.scale.setScalar(1 - Math.min(0.35, (bob + hop) * 0.6));
   shadow.material.opacity = 1 - Math.min(0.5, (bob + hop));
 
-  torso.position.y = P.hipY + breath * 0.012;
-  torso.rotation.x = P.pitch;
-  torso.scale.set(1 + breath * 0.012, 1 + breath * 0.016, 1);
-  legFL.rotation.x = P.fl - P.pitch - tapL; legFR.rotation.x = P.fl - P.pitch - tapR + waveR;
-  legBL.rotation.x = legBR.rotation.x = P.bl - P.pitch;
+  torso.position.y = P.hipY + breath * 0.012 - (1 - squash) * 0.25;
+  torso.rotation.x = P.pitch + bow;
+  torso.scale.set((1 + breath * 0.012) * (2 - squash), (1 + breath * 0.016) * squash, 1);
+  legFL.rotation.x = P.fl - P.pitch - tapL - bow * 1.4; legFR.rotation.x = P.fl - P.pitch - tapR + waveR - bow * 1.4;
+  legBL.rotation.x = legBR.rotation.x = P.bl - P.pitch - bow;
   legFR.rotation.z = waveR ? 0.15 : 0;
+  if (dangle) {      // carried: legs hang and paddle
+    legFL.rotation.x = 0.2 * Math.sin(t * 11); legFR.rotation.x = 0.2 * Math.sin(t * 11 + 1.6);
+    legBL.rotation.x = -0.15 + 0.15 * Math.sin(t * 11 + 0.8); legBR.rotation.x = -0.15 + 0.15 * Math.sin(t * 11 + 2.4);
+  }
 
   // head stays level in world: cancel torso pitch
   neck.rotation.x = -P.pitch * 0.6;
@@ -414,7 +456,8 @@ function step() {
   // eyes: lids + blinks
   if (t > blinkAt) { blinkAt = t + rnd(2, 5.5); blinkT = t; }
   const bl = t - blinkT < 0.16 ? Math.sin((t - blinkT) / 0.16 * Math.PI) : 0;
-  const closed = Math.min(1, Math.max(P.lid, P.lid < 0.85 ? bl : 0));
+  const lidV = actLid == null ? P.lid : actLid;
+  const closed = Math.min(1, Math.max(lidV, lidV < 0.85 ? bl : 0));
   for (const e of [eyeL, eyeR]) {
     e.lid.rotation.x = L(-1.4, 1.62, (closed + 0.3) / 1.3);
     e.ball.rotation.set(-lookY * 0.6, lookX * 0.7, 0);
@@ -444,7 +487,7 @@ function step() {
   }
 
   // tail: always wiggling, a wave travelling down the chain
-  const tm = tailMotion();
+  const tm = actTail || tailMotion();
   tail.rotation.x = P.tailUp;
   tailSegs.forEach((sg, i) => { sg.rotation.y = tm.amp * Math.sin(t * tm.speed - i * 0.7) * (0.6 + i * 0.15);
     sg.rotation.x = i ? 0.12 * (P.tailUp > 0 ? 1 : -1) : 0; });
@@ -467,7 +510,7 @@ function step() {
 }
 
 function apply() {
-  document.body.className = [cur.state, cur.variant ? 'v-' + cur.variant : '', cur.hover ? 'hover' : '', cur.yawning ? 'yawning' : '', cur.mini ? 'mini' : '', cur.msg ? 'has-msg' : '', cur.items ? 'has-items' : '', cur.hub ? 'hub' : ''].filter(Boolean).join(' ');
+  document.body.className = [cur.state, cur.variant ? 'v-' + cur.variant : '', cur.hover ? 'hover' : '', cur.yawning ? 'yawning' : '', cur.mini ? 'mini' : '', cur.msg ? 'has-msg' : '', cur.items ? 'has-items' : '', cur.hub ? 'hub' : '', cur.act ? 'a-' + cur.act.name : ''].filter(Boolean).join(' ');
 }
 window.pet = {
   set(state, text, variant) {
@@ -484,8 +527,57 @@ window.pet = {
   scale(s) { cur.scale = s; document.getElementById('root').style.transform = 'scale(' + s + ')';
     renderer.setPixelRatio((window.devicePixelRatio || 2) * Math.max(1, s)); renderer.setSize(W, H, false); if (window.sendHit) sendHit(); },
   mini(on) { cur.mini = !!on; apply(); },
-  yawn() { cur.yawning = true; apply(); clearTimeout(this._y); this._y = setTimeout(() => { cur.yawning = false; apply(); }, 1800); }
+  yawn() { cur.yawning = true; apply(); clearTimeout(this._y); this._y = setTimeout(() => { cur.yawning = false; apply(); }, 1800); },
+  /** A short interactive moment layered over the mood: pet, spin, stretch, look, wheee, land, dizzy, party. */
+  act(name, dur) { cur.act = {name, t0: now(), dur: dur || 2}; lastLively = Date.now(); apply(); },
+  /** Where your cursor is, relative to her (-1..1 each way); she watches it while awake. */
+  look(x, y) { cur.look = {x, y, t: now()}; },
+  /** Being carried (on) / put down (speed = how hard you shook her, px/s). */
+  drag(on, speed) {
+    if (on) this.act('wheee', 600);
+    else if ((speed || 0) > 2600) this.act('dizzy', 2.6);
+    else this.act('land', 0.55);
+  },
+  party() {
+    this.act('party', 2.7);
+    const c = document.getElementById('confetti'), colors = ['#E8435A', '#F2B21E', '#2E9E4F', '#6C4BEA', '#2F6FB3', '#B5652B'];
+    for (let i = 0; i < 34; i++) {
+      const p = document.createElement('i');
+      p.style.left = (Math.random() * 190) + 'px'; p.style.background = colors[i % colors.length];
+      p.style.animationDelay = (Math.random() * 0.6) + 's'; p.style.transform = 'rotate(' + (Math.random() * 180) + 'deg)';
+      c.appendChild(p); setTimeout(() => p.remove(), 2700);
+    }
+  }
 };
+
+// ---------- she's alive on her own: petting, boredom, time of day ----------
+let lastLively = Date.now(), boredIn = 50e3 + Math.random() * 70e3, strokes = [], strokeDir = 0, strokeX = null;
+const petbox = () => document.getElementById('petbox').getBoundingClientRect();
+// rub the mouse back and forth over her: she leans in, squints and wags; hearts float up
+document.addEventListener('mousemove', e => {
+  const r = petbox();
+  if (!cur.mini && !cur.hub) cur.look = {x: (e.clientX - (r.left + r.width / 2)) / (r.width / 2), y: (e.clientY - (r.top + r.height * 0.55)) / (r.height / 2), t: now()};
+  if (e.buttons || cur.mini || cur.hub || (cur.act && cur.act.name === 'wheee')) { strokeX = null; return; }
+  if (strokeX != null) {
+    const dx = e.clientX - strokeX;
+    if (Math.abs(dx) > 6) { const d = Math.sign(dx); if (strokeDir && d !== strokeDir) strokes.push(Date.now()); strokeDir = d; strokeX = e.clientX; }
+  } else strokeX = e.clientX;
+  strokes = strokes.filter(x => Date.now() - x < 1400);
+  if (strokes.length >= 3 && !(cur.act && cur.act.name === 'pet')) { strokes = []; pet.act('pet', 2.6); }
+});
+document.addEventListener('mouseleave', () => { strokeX = null; strokes = []; });
+// left alone for a while: chase her tail, stretch, look around. At night she just sleeps.
+setInterval(() => {
+  const h = new Date().getHours();
+  if (cur.act || cur.mini || cur.hub || cur.hover || h >= 22 || h < 6) return;
+  if (cur.state !== 'idle' && cur.state !== 'done') { lastLively = Date.now(); return; }
+  if (Date.now() - lastLively < boredIn) return;
+  boredIn = 50e3 + Math.random() * 70e3;
+  const morning = h >= 6 && h < 10;
+  const pick = morning ? ['stretch', 'stretch', 'spin', 'look'] : ['spin', 'stretch', 'look', 'look'];
+  const a = pick[Math.floor(Math.random() * pick.length)];
+  pet.act(a, a === 'spin' ? 1.6 : a === 'stretch' ? 2.4 : 3);
+}, 4000);
 
 // ---------- dream hub ----------
 const hubEl = {list: document.getElementById('hublist'), title: document.getElementById('hubtitle'), count: document.getElementById('count')};
@@ -538,6 +630,16 @@ function sendHit() {
   });
 }
 hubEl.count.addEventListener('click', e => { e.stopPropagation(); post({cmd: 'hubToggle'}); });
+// ways out of the dream: ✕, Esc, wandering off with the mouse (3 s), or just leaving it (30 s)
+const closeHub = () => { if (hubOpen) post({cmd: 'hubToggle'}); };
+document.getElementById('hubclose').addEventListener('click', e => { e.stopPropagation(); closeHub(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeHub(); });
+let hubLeaveT = 0, hubIdleT = 0;
+const hubIdle = () => { clearTimeout(hubIdleT); if (hubOpen) hubIdleT = setTimeout(closeHub, 30e3); };
+document.addEventListener('mouseleave', () => { clearTimeout(hubLeaveT); if (hubOpen) hubLeaveT = setTimeout(closeHub, 3000); });
+document.addEventListener('mouseenter', () => clearTimeout(hubLeaveT));
+document.addEventListener('mousemove', hubIdle);
+document.addEventListener('wheel', hubIdle);
 document.getElementById('clearall').addEventListener('click', () => post({cmd: 'hubDismiss', ids: hubItems.filter(i => !(i.kind === 'tableau' && i.state === 'running')).map(i => i.id)}));
 hubEl.list.addEventListener('click', e => {
   const xb = e.target.closest('[data-x]'); if (xb) { e.stopPropagation(); post({cmd: 'hubDismiss', ids: [xb.dataset.x]}); return; }
@@ -552,6 +654,7 @@ setInterval(() => document.querySelectorAll('[data-since]').forEach(b => b.textC
 pet.hubData = json => { const d = JSON.parse(json); hubItems = d.items || []; hubMac = d.macAccess !== false; renderHub(); };
 pet.layout = (open, left, top) => {
   hubOpen = !!open; cur.hub = hubOpen; apply();
+  clearTimeout(hubLeaveT); hubIdle();
   const root = document.getElementById('root'), box = document.getElementById('petbox');
   root.style.width = (hubOpen ? 380 : 190) + 'px'; root.style.height = (hubOpen ? 430 : 260) + 'px';
   box.style.left = (left || 0) + 'px'; box.style.top = (top || 0) + 'px';
@@ -568,7 +671,7 @@ if (q.get('state')) { const n = Math.round((2.5 + (+q.get('t') || 0)) / 0.025); 
   phaseT0 = now(); for (let i = 0; i < n; i++) { clockOff += 0.025; last = now() - 0.025; step(); } lastDraw = now(); }
 if (q.get('items')) { const t = Date.now() / 1000;
   pet.hubData(JSON.stringify({macAccess: q.get('fda') !== '0', items: [
-    {id: 'a', kind: 'tableau', state: 'running', title: 'sales.daily_orders_extract', current: 1, ts: t - 420, start_epoch: t - 420, steps: [{label: 'Queued', t: t - 420}, {label: 'Building on Bridge', t: t - 400}, {label: 'Swapping in'}, {label: 'Data landed'}]},
+    {id: 'a', kind: 'tableau', state: 'running', title: 'sales.daily_orders_extract', current: 1, ts: t - 420, start_epoch: t - 420, steps: [{label: 'Queued', t: t - 420}, {label: 'Extracting rows', t: t - 400}, {label: 'Publishing'}, {label: 'Data landed'}]},
     {id: 'b', kind: 'mac', app: 'Slack', title: 'Alex · #team', body: 'Can you check last week’s numbers before standup?', ts: t - 300},
     {id: 'c', kind: 'claude', state: 'waiting', title: 'Claude · my-project', body: 'Allow Bash: npm run build?', ts: t - 60},
     {id: 'd', kind: 'tableau', state: 'success', title: 'analytics.customer_summary', rows: 238108203, size_mb: 16338, current: 3, ts: t - 3600}]})); }

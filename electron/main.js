@@ -284,10 +284,13 @@ function setHub(open) {
 let drag = null;
 function petDown() {
   const c = screen.getCursorScreenPoint();
-  drag = { start: c, box: { ...petBox }, win: petWin.getBounds(), moved: false };
+  drag = { start: c, box: { ...petBox }, win: petWin.getBounds(), moved: false, last: c, lastT: Date.now(), shake: 0 };
   drag.timer = setInterval(() => {
     const p = screen.getCursorScreenPoint(), dx = p.x - drag.start.x, dy = p.y - drag.start.y;
-    if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+    if (!drag.moved && Math.abs(dx) + Math.abs(dy) > 3) { drag.moved = true; petJS('window.pet && pet.drag && pet.drag(true)'); }
+    // how hard you shake her: fast speed, decaying
+    const now2 = Date.now(), v = Math.hypot(p.x - drag.last.x, p.y - drag.last.y) / Math.max(1, now2 - drag.lastT) * 1000;
+    drag.shake = Math.max(v, drag.shake * 0.93); drag.last = p; drag.lastT = now2;
     if (drag.moved) {
       petWin.setPosition(Math.round(drag.win.x + dx), Math.round(drag.win.y + dy));
       petBox = { x: drag.box.x + dx, y: drag.box.y + dy };
@@ -297,8 +300,8 @@ function petDown() {
 function petUp() {
   if (!drag) return;
   clearInterval(drag.timer);
-  const moved = drag.moved; drag = null;
-  if (moved) savePetPos(); else petClicked();
+  const moved = drag.moved, shake = drag.shake; drag = null;
+  if (moved) { savePetPos(); petJS(`window.pet && pet.drag && pet.drag(false, ${Math.round(shake)})`); } else petClicked();
 }
 
 function petClicked() {
@@ -376,6 +379,7 @@ function hubCommand(cmd, body) {
       if (body.kind === 'claude' && body.sid) { setHub(false); showChat(); js(`sassy.showSessions(true, ${jsLit(body.sid)})`); }
       else if (body.kind === 'mac' && body.bundle) focusApp(body.bundle);
       hub.dismiss([body.id]); hubKey = ''; hubTick();
+      setHub(false);           // opening a card takes you there; the dream gets out of the way
       break;
     }
     case 'openFDA':
@@ -524,11 +528,15 @@ function chatCommand(cmd, body) {
       lastSessionsPush = ''; pushSessions();
       break;
     }
-    case 'extReply':
+    case 'extReply': {
       if (!SID_RE.test(body.sid || '') || !String(body.text || '').trim()) return;
-      mkdirp(REPLIES_DIR);
-      writeAtomic(path.join(REPLIES_DIR, body.sid + '.json'), JSON.stringify({ text: body.text }));
+      // Claude still working? Queue it: it goes in the moment the Stop hook starts waiting (deliverQueuedReplies).
+      // (Writing it now wouldn't work: the hook clears stale replies when a turn ends.)
+      const rec = readJSON(path.join(STATUS_DIR, body.sid + '.json')) || {};
+      if (rec.awaiting_reply) deliverReply(body.sid, body.text);
+      else { queuedReplies.set(body.sid, queuedReplies.has(body.sid) ? queuedReplies.get(body.sid) + '\n\n' + body.text : body.text); lastSessionsPush = ''; pushSessions(); }
       break;
+    }
     case 'extAttach': if (SID_RE.test(body.sid || '')) attachForReply(body.sid, body.kind || 'files'); break;
     case 'extAnswer': {
       if (!SID_RE.test(body.sid || '') || !/^p[0-9]+$/.test(body.pid || '')) return;
@@ -918,7 +926,14 @@ function variantFor(t) {
   if (t.startsWith('Thinking') || !t) return 'thinking';
   return 'typing';
 }
-function celebrate(text) { celebrateUntil = Date.now() + 3000; celebrateText = text; }
+// three finished tasks within 20 minutes: confetti party
+const doneTimes = [];
+function celebrate(text) {
+  celebrateUntil = Date.now() + 3000; celebrateText = text;
+  const now = Date.now(); doneTimes.push(now);
+  while (doneTimes.length && now - doneTimes[0] > 20 * 60e3) doneTimes.shift();
+  if (doneTimes.length >= 3) { doneTimes.length = 0; celebrateText = 'Three in a row! 🎉'; setTimeout(() => petJS('window.pet && pet.party && pet.party()'), 300); }
+}
 
 function setOwn(s, t) {
   if (s === 'working' || s === 'waiting') { if (ownWorkStart == null) { ownWorkStart = nowS(); yawnCounts.own = 0; } }
@@ -970,6 +985,7 @@ function pushSessions() {
     if (now - ts > 12 * 3600 || (st === 'working' && now - ts > 900)) continue;
     if (o.session_id) o.hold = exists(path.join(HOLD_DIR, o.session_id));
     if (o.cwd) o.holdDir = exists(replyHoldDirFlag(o.cwd));
+    o.queued = queuedReplies.has(o.session_id);
     list.push(o);
   }
   list.sort((a, b) => (b.ts || 0) - (a.ts || 0));
@@ -984,6 +1000,7 @@ function refreshPet() {
   // heartbeat: the PermissionRequest / Stop hooks only wait for an answer while Sassy is running
   try { const t = new Date(); fs.utimesSync(ALIVE, t, t); } catch (e) { try { fs.writeFileSync(ALIVE, ''); } catch (e2) {} }
   autoAnswerTerminal();
+  deliverQueuedReplies();
   pushSessions();
   const ext = externalStatuses();
   escalate(ext);
@@ -1023,6 +1040,19 @@ function refreshPet() {
 // and "Plan my day with Sassy" (your buddy reads email / chat / calendar through your Claude connectors).
 // =====================================================================================================
 const ownPending = new Map();              // request_id -> {tool, input, display, since}: cards open in Sassy's chat
+const queuedReplies = new Map();           // session_id -> text typed while Claude was still working
+function deliverReply(sid, text) {
+  mkdirp(REPLIES_DIR);
+  writeAtomic(path.join(REPLIES_DIR, sid + '.json'), JSON.stringify({ text }));
+}
+/** A held terminal session started waiting: hand it the reply you queued while it was busy. */
+function deliverQueuedReplies() {
+  for (const [sid, text] of queuedReplies) {
+    const rec = readJSON(path.join(STATUS_DIR, sid + '.json'));
+    if (!rec) { queuedReplies.delete(sid); continue; }
+    if (rec.awaiting_reply) { deliverReply(sid, text); queuedReplies.delete(sid); lastSessionsPush = ''; }
+  }
+}
 const autoDone = new Set();                // terminal pending ids already answered by a rule
 const escalated = new Set();
 const USAGE = path.join(ROOT, 'usage.jsonl');
@@ -1261,6 +1291,17 @@ if (!selftest && !app.requestSingleInstanceLock()) {
     for (const [key, allow] of [['Control+Alt+Y', true], ['Control+Alt+N', false]])
       if (!globalShortcut.register(key, () => quickAnswer(allow))) console.warn('Sassy: hotkey ' + key + ' is taken by another app');
     setInterval(briefTick, 60 * 1000);
+    // she watches your cursor around the screen (inside her own window the page tracks it itself)
+    let lastLook = '';
+    setInterval(() => {
+      if (!petWin || drag || petMini || hubOpen || !petWin.isVisible()) return;
+      const c = screen.getCursorScreenPoint(), b = petWin.getBounds(), s = effScale();
+      if (c.x >= b.x && c.x < b.x + b.width && c.y >= b.y && c.y < b.y + b.height) return;
+      const cx = petBox.x + PET_W * s * 0.5, cy = petBox.y + PET_H * s * 0.6, dx = c.x - cx, dy = c.y - cy;
+      if (Math.hypot(dx, dy) > 600) return;
+      const k = `${Math.round(dx / 20)},${Math.round(dy / 20)}`; if (k === lastLook) return; lastLook = k;
+      petJS(`window.pet && pet.look && pet.look(${(dx / 300).toFixed(2)}, ${(dy / 300).toFixed(2)})`);
+    }, 120);
     Rules.load();                      // writes the default rules file on first run
     if (selftest) setTimeout(showChat, 800);
     screen.on('display-removed', () => { const wa = screen.getPrimaryDisplay().workArea; if (!screen.getAllDisplays().some(d => petBox.x >= d.bounds.x && petBox.x < d.bounds.x + d.bounds.width)) { petBox = { x: wa.x + wa.width - PET_W * S.scale - 24, y: wa.y + wa.height - PET_H * S.scale - 24 }; applyScale(false); } });
