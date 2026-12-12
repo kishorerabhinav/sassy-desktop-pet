@@ -55,7 +55,7 @@ npm run dist:mac   # dist/Sassy-1.0.0.dmg         (run on a Mac)
 | error | ears flat, tear, sad whimper |
 | stopped | hop back, "!" |
 
-Sounds are synthesized at launch (no samples). To use your own, drop `done`, `fail` or `long` `.wav/.mp3/.m4a/.ogg` files in `~/.claude-pet/`.
+**Sounds.** Five synthesized puppy sounds (no samples), each for one moment: **happy woof** (task done), **double yip** (Claude needs you: approvals, questions, plans, and again if you leave it waiting), **sad whimper** (failed), **sleepy yawn** (long task) and **hello** (your day plan is ready). Right-click the pet, then **Sounds** for volume (Soft / Normal / Loud), an on/off switch per event, quiet hours (22:00–08:00) and previews. While Sassy plays a sound, her notification stays silent, so you never hear two at once. To use your own, drop `done`, `alert`, `fail`, `long` or `hello` as `.wav/.mp3/.m4a/.ogg` in `~/.claude-pet/`.
 
 ## Terminal session tracking (optional)
 

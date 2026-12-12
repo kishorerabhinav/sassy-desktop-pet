@@ -75,4 +75,17 @@ const makeYawnWav = () => mix(1.55, [
   [bark(0.13, { f0a: 1300, f0b: 1750, f0c: 1600, f1: 1700, f2: 3300, gain: 0.45 }), 1.33],
 ]);
 
-module.exports = { makeWav, makeWhimperWav, makeYawnWav };
+/** "Needs you": two quick rising yips and a questioning lift. Urgent but friendly, cuts through without a startle. */
+const makeAlertWav = () => mix(0.62, [
+  [bark(0.09, { f0a: 900, f0b: 1500, f0c: 1250, f1: 1650, f2: 3100, gain: 0.9, breath: 0.2 }), 0.0],
+  [bark(0.09, { f0a: 950, f0b: 1600, f0c: 1350, f1: 1700, f2: 3200, gain: 0.9, breath: 0.2 }), 0.14],
+  [bark(0.22, { f0a: 1000, f0b: 1150, f0c: 1700, f1: 1800, f2: 3300, gain: 0.65, vibHz: 7, vibDepth: 0.03, sustain: true, breath: 0.1 }), 0.33],
+]);
+
+/** "Hello": a soft rising "arroo" and a happy yip. Your day plan is ready. */
+const makeHelloWav = () => mix(1.05, [
+  [bark(0.55, { f0a: 520, f0b: 760, f0c: 980, f1: 1000, f2: 2300, gain: 0.7, vibHz: 5, vibDepth: 0.035, sustain: true, breath: 0.15 }), 0.0],
+  [bark(0.14, { f0a: 820, f0b: 1400, f0c: 1250, f1: 1650, f2: 3100, gain: 0.75 }), 0.68],
+]);
+
+module.exports = { makeWav, makeWhimperWav, makeYawnWav, makeAlertWav, makeHelloWav };

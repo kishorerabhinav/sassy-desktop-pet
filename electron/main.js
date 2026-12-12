@@ -324,10 +324,7 @@ function petMenu() {
       label: l, type: 'radio', checked: Math.abs(S.scale - v) < 0.01,
       click: () => { const old = effScale(); S.scale = v; save(); applyScale(true, old); } })) },
     { label: S.muted ? 'Turn Notifications On' : 'Mute Notifications', click: () => { S.muted = !S.muted; save(); } },
-    { label: S.woofOff ? 'Turn Puppy Sounds On' : 'Mute Puppy Sounds', click: () => { S.woofOff = !S.woofOff; save(); } },
-    { label: 'Play Happy Woof', click: () => woof(true) },
-    { label: 'Play Sad Whimper', click: () => whimper(true) },
-    { label: 'Play Sleepy Yawn', click: () => yawn(true) },
+    soundsMenu(),
     { type: 'separator' },
     { label: '☀ Plan My Day with Sassy', click: () => planDay() },
     exists(Buddy.todayFile()) ? { label: "Show Today's Plan", click: () => showBrief() } : null,
@@ -784,27 +781,61 @@ async function attachForReply(sid, kind) {
 }
 
 // ---------- notifications ----------
+// The toast is silent whenever Sassy plays her own sound for it, so you never hear two at once.
 function notify(text, sound = true, sid = null) {
   if (S.muted || !Notification.isSupported()) return;
-  const n = new Notification({ title: 'Sassy 🐶', body: text, silent: !sound, icon: path.join(__dirname, 'icon.png') });
+  const n = new Notification({ title: 'Sassy 🐶', body: text, silent: !sound || soundsOn(), icon: path.join(__dirname, 'icon.png') });
   n.on('click', () => { showChat(); js(sid ? `sassy.showSessions(true, ${jsLit(sid)})` : 'sassy.showSessions(false)'); });
   n.show();
 }
 
 // ---------- sounds ----------
-// ~/.claude-pet/<custom>.(wav|mp3|m4a|ogg|aiff|caf) overrides the synthesized sound.
-function playSound(custom, builtIn, make, force) {
-  if (!(force || (!S.woofOff && Date.now() - lastWoof > 2000))) return;
+// One sound per event. ~/.claude-pet/<custom>.(wav|mp3|m4a|ogg|aiff|caf) overrides the synthesized one.
+const SOUNDS = {
+  done:    { label: 'Task done · happy woof',        custom: 'done',  file: 'sassy-woof.wav',    make: Woof.makeWav },
+  waiting: { label: 'Needs you · double yip',        custom: 'alert', file: 'sassy-alert.wav',   make: Woof.makeAlertWav },
+  fail:    { label: 'Failed · sad whimper',          custom: 'fail',  file: 'sassy-whimper.wav', make: Woof.makeWhimperWav },
+  long:    { label: 'Long task · sleepy yawn',       custom: 'long',  file: 'sassy-yawn.wav',    make: Woof.makeYawnWav },
+  brief:   { label: 'Day plan ready · hello',        custom: 'hello', file: 'sassy-hello.wav',   make: Woof.makeHelloWav },
+};
+const VOLUMES = [['Soft', 0.35], ['Normal', 0.7], ['Loud', 1]];
+const sndPref = () => (S.sounds = Object.assign({ volume: 0.7, quiet: false, off: {} }, S.sounds || {}));
+const inQuietHours = () => { const h = new Date().getHours(); return sndPref().quiet && (h >= 22 || h < 8); };
+const soundsOn = () => !S.woofOff && !inQuietHours();
+function playSound(evt, force = false) {
+  const def = SOUNDS[evt], pref = sndPref();
+  if (!def) return;
+  if (!force && (!soundsOn() || pref.off[evt] || (evt !== 'waiting' && Date.now() - lastWoof < 2000))) return;
+  // "needs you" may interrupt anything; other sounds don't cut off a playing alert
   lastWoof = Date.now();
   let file = null;
-  for (const ext of ['wav', 'mp3', 'm4a', 'ogg', 'aiff', 'caf']) { const p = path.join(ROOT, `${custom}.${ext}`); if (exists(p)) { file = p; break; } }
-  if (!file) { file = path.join(ROOT, builtIn); if (!exists(file)) { try { fs.writeFileSync(file, make()); } catch (e) {} } }
+  for (const ext of ['wav', 'mp3', 'm4a', 'ogg', 'aiff', 'caf']) { const p = path.join(ROOT, `${def.custom}.${ext}`); if (exists(p)) { file = p; break; } }
+  if (!file) { file = path.join(ROOT, def.file); if (!exists(file)) { try { fs.writeFileSync(file, def.make()); } catch (e) {} } }
   const url = require('url').pathToFileURL(file).href;
-  petJS(`(() => { try { window.__sassyAudio && window.__sassyAudio.pause(); window.__sassyAudio = new Audio(${jsLit(url)}); window.__sassyAudio.play().catch(() => {}); } catch (e) {} })()`);
+  petJS(`(() => { try { window.__sassyAudio && window.__sassyAudio.pause(); const a = window.__sassyAudio = new Audio(${jsLit(url)}); a.volume = ${Math.max(0, Math.min(1, pref.volume))}; a.play().catch(() => {}); } catch (e) {} })()`);
 }
-const woof = (force = false) => playSound('done', 'sassy-woof.wav', Woof.makeWav, force);
-const whimper = (force = false) => playSound('fail', 'sassy-whimper.wav', Woof.makeWhimperWav, force);
-function yawn(force = false) { playSound('long', 'sassy-yawn.wav', Woof.makeYawnWav, force); petJS('window.pet && pet.yawn()'); }
+const woof = (force = false) => playSound('done', force);
+const whimper = (force = false) => playSound('fail', force);
+const alertSound = (force = false) => playSound('waiting', force);
+function yawn(force = false) { playSound('long', force); petJS('window.pet && pet.yawn()'); }
+
+function soundsMenu() {
+  const pref = sndPref();
+  return { label: 'Sounds', submenu: [
+    { label: 'Puppy sounds on', type: 'checkbox', checked: !S.woofOff, click: m => { S.woofOff = !m.checked; save(); } },
+    { label: 'Quiet hours (22:00–08:00)', type: 'checkbox', checked: !!pref.quiet, click: m => { pref.quiet = m.checked; save(); } },
+    { type: 'separator' },
+    ...VOLUMES.map(([l, v]) => ({ label: 'Volume: ' + l, type: 'radio', checked: Math.abs(pref.volume - v) < 0.01,
+      click: () => { pref.volume = v; save(); playSound('done', true); } })),
+    { type: 'separator' },
+    ...Object.entries(SOUNDS).map(([k, d]) => ({ label: d.label, type: 'checkbox', checked: !pref.off[k],
+      click: m => { if (m.checked) delete pref.off[k]; else pref.off[k] = true; save(); } })),
+    { type: 'separator' },
+    { label: 'Preview', submenu: Object.entries(SOUNDS).map(([k, d]) => ({ label: d.label, click: () => { playSound(k, true); if (k === 'long') petJS('window.pet && pet.yawn()'); } })) },
+    { label: 'Use my own sounds…', click: () => { mkdirp(ROOT); shell.openPath(ROOT); dialog.showMessageBox({ type: 'info', title: 'Sassy', message: 'Drop your own sound files here',
+      detail: 'Name them done, alert, fail, long or hello (.wav, .mp3, .m4a or .ogg). Sassy uses them instead of her own.' }); } },
+  ] };
+}
 
 // ---------- stream handling ----------
 function handleLine(line, o) {
@@ -836,7 +867,7 @@ function handleLine(line, o) {
           session.respond(rid, allow ? { behavior: 'allow', updatedInput: req.input || {} }
             : { behavior: 'deny', message: `Blocked by the user's safety rule ${dec.rule}. Don't retry it; ask the user what they want instead.` });
           Rules.record({ src: 'chat', tool, input: clipInput(req.input), decision: dec.decision, rule: dec.rule, cwd: S.cwd });
-          note(`${allow ? '✓ Auto-allowed' : '✕ Blocked'} ${req.display_name || tool} · rule ${dec.rule}`, allow ? 'info' : 'warn');
+          note(`${allow ? '✓ Auto-allowed' : '✕ Blocked'} ${req.display_name || tool} · rule ${dec.rule}`, allow ? 'auto' : 'auto block');
           setOwn('working', allow ? 'On it…' : 'Blocked by a rule');
           return;            // no card for this one
         }
@@ -844,7 +875,7 @@ function handleLine(line, o) {
         const t = tool === 'AskUserQuestion' ? 'Woof! I have a question' : tool === 'ExitPlanMode' ? 'Woof! Plan ready to review'
           : `Woof! OK to use ${req.display_name || tool}?`;
         setOwn('waiting', t);
-        if (!chatActive) notify(t.replace('Woof! ', ''));
+        if (!chatActive) { alertSound(); notify(t.replace('Woof! ', '')); }
       } else {
         session.respondError(rid, `Sassy can't handle ${req.subtype || 'this request'} yet`);
       }
@@ -958,6 +989,7 @@ function refreshPet() {
   escalate(ext);
   for (const s of ext) if (s.state === 'waiting' && !notifiedWaiting.has(s.id + s.ts)) {
     notifiedWaiting.add(s.id + s.ts);
+    alertSound();
     notify(s.text ? s.text.replace('Woof! ', '') : 'A Claude session needs you', true, s.id);
   }
   for (const s of ext) if ((s.state === 'done' || s.state === 'error') && !woofedKeys.has(s.id + s.ts)) {
@@ -1065,8 +1097,8 @@ function escalate(ext) {
   if (own) waiting.push({ id: 'own', text: `OK to use ${own.display}?`, since: own.since });
   for (const w of waiting) {
     const age = now - (w.since || now), k1 = w.id + ':' + Math.floor(w.since) + ':1', k2 = w.id + ':' + Math.floor(w.since) + ':2';
-    if (age > 60 && !escalated.has(k1)) { escalated.add(k1); woof(); petJS('window.pet && pet.hover(true)'); setTimeout(() => petJS('window.pet && pet.hover(false)'), 2500); }
-    if (age > 180 && !escalated.has(k2)) { escalated.add(k2); notify('Still waiting on you: ' + String(w.text || '').replace('Woof! ', ''), true, w.id === 'own' ? null : w.id); }
+    if (age > 60 && !escalated.has(k1)) { escalated.add(k1); alertSound(); petJS('window.pet && pet.hover(true)'); setTimeout(() => petJS('window.pet && pet.hover(false)'), 2500); }
+    if (age > 180 && !escalated.has(k2)) { escalated.add(k2); alertSound(); notify('Still waiting on you: ' + String(w.text || '').replace('Woof! ', ''), true, w.id === 'own' ? null : w.id); }
   }
 }
 
@@ -1101,7 +1133,7 @@ function briefTick() {
   const claude = ShellEnv.which('claude'); if (!claude || !ShellEnv.env) return;
   briefRunning = true;
   Buddy.runHeadless({ claude, cwd: HOME, mode: S.mode === 'default' ? 'auto' : S.mode, env: Object.assign({}, ShellEnv.env, { SASSY_CHILD: '1' }) })
-    .then(({ file }) => { notify('☀ Your plan for today is ready', true); S.lastBrief = file; save(); petJS(`window.pet && pet.set('done', 'Your day plan is ready!', '')`); })
+    .then(({ file }) => { playSound('brief'); notify('☀ Your plan for today is ready', true); S.lastBrief = file; save(); petJS(`window.pet && pet.set('done', 'Your day plan is ready!', '')`); })
     .catch(e => { S.briefFailedOn = now.toDateString(); save(); console.warn('brief failed', e.message); })
     .finally(() => { briefRunning = false; });
 }
@@ -1217,9 +1249,7 @@ if (!selftest && !app.requestSingleInstanceLock()) {
     }
     mkdirp(STATUS_DIR);
     // re-synthesize the sounds with the current tuning
-    try { fs.writeFileSync(path.join(ROOT, 'sassy-woof.wav'), Woof.makeWav()); } catch (e) {}
-    try { fs.writeFileSync(path.join(ROOT, 'sassy-whimper.wav'), Woof.makeWhimperWav()); } catch (e) {}
-    try { fs.writeFileSync(path.join(ROOT, 'sassy-yawn.wav'), Woof.makeYawnWav()); } catch (e) {}
+    for (const d of Object.values(SOUNDS)) { try { fs.writeFileSync(path.join(ROOT, d.file), d.make()); } catch (e) {} }
     buildPet();
     buildChat();
     ShellEnv.load();
