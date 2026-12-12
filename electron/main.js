@@ -223,7 +223,7 @@ function buildPet() {
   petBox = { x, y };
   petWin = new BrowserWindow({
     x: Math.round(x), y: Math.round(y), width: w, height: h, frame: false, transparent: true, resizable: false, hasShadow: false,
-    skipTaskbar: true, alwaysOnTop: true, show: false, focusable: !IS_WIN, fullscreenable: false, maximizable: false, minimizable: false,
+    skipTaskbar: true, alwaysOnTop: true, show: false, focusable: true, fullscreenable: false, maximizable: false, minimizable: false,
     backgroundColor: '#00000000', title: 'Sassy', type: IS_MAC ? 'panel' : undefined,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
   });
