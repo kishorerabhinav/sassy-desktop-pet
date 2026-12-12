@@ -14,6 +14,7 @@ const { NotificationHub } = require('./hub');
 const IS_WIN = process.platform === 'win32', IS_MAC = process.platform === 'darwin';
 const APP_ID = 'com.abkr.sassy-pet';
 const HOTKEY = 'Control+Alt+Space';
+const APP_ICON = path.join(__dirname, IS_WIN ? 'icon.ico' : 'icon.png').replace('app.asar', 'app.asar.unpacked');
 const HOTKEY_LABEL = IS_MAC ? '⌃⌥Space' : 'Ctrl+Alt+Space';
 const HOME = os.homedir();
 const ROOT = path.join(HOME, '.claude-pet');
@@ -224,7 +225,7 @@ function buildPet() {
   petWin = new BrowserWindow({
     x: Math.round(x), y: Math.round(y), width: w, height: h, frame: false, transparent: true, resizable: false, hasShadow: false,
     skipTaskbar: true, alwaysOnTop: true, show: false, focusable: true, fullscreenable: false, maximizable: false, minimizable: false,
-    backgroundColor: '#00000000', title: 'Sassy', type: IS_MAC ? 'panel' : undefined,
+    backgroundColor: '#00000000', title: 'Sassy', icon: APP_ICON, type: IS_MAC ? 'panel' : undefined,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
   });
   petWin.setAlwaysOnTop(true, IS_WIN ? 'pop-up-menu' : 'floating');
@@ -386,13 +387,16 @@ function buildChat() {
     width: W0, height: h, x: Math.round(x), y: Math.round(Math.max(wa.y, pb.y + pb.height - h)),
   }, okBounds ? b : {}, {
     minWidth: IS_MAC ? 360 : 470, minHeight: 420, show: false, title: 'Sassy', backgroundColor: '#FBF8F4',
-    icon: path.join(__dirname, 'icon.png'), alwaysOnTop: !!S.pinned,
+    icon: APP_ICON, alwaysOnTop: !!S.pinned,
     titleBarStyle: 'hidden',
     titleBarOverlay: IS_MAC ? undefined : { color: '#FBF8F4', symbolColor: '#2A2420', height: 52 },
     trafficLightPosition: IS_MAC ? { x: 16, y: 18 } : undefined,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), spellcheck: true },
   }));
   chatWin.setMenuBarVisibility(false);
+  // Windows groups taskbar buttons by app id; in a dev run that's electron.exe and its icon. Give the chat
+  // window Sassy's own id and icon so the taskbar shows Sassy.
+  if (IS_WIN) chatWin.setAppDetails({ appId: APP_ID, appIconPath: APP_ICON, appIconIndex: 0, relaunchDisplayName: 'Sassy' });
   chatWin.loadFile(path.join(WEB, 'chat.html'));
   // never navigate away from the chat; links open in the browser
   chatWin.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
